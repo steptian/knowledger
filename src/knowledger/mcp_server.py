@@ -146,12 +146,12 @@ def knowledger_check() -> str:
 
 @mcp.tool()
 def knowledger_drift() -> str:
-    """哪些源文档在上次建卡后变了 → 需要重审。"""
+    """哪些源文档变了，以及波及哪些已认领的卡 / 已审边 / 该找谁重审（影响半径）。没人认领的卡只报张数。"""
     import io
     from contextlib import redirect_stdout
     buf = io.StringIO()
     with redirect_stdout(buf):
-        C.drift(cfg())
+        C.drift(cfg(), for_agent=True)
     return _ok(report=buf.getvalue())
 
 

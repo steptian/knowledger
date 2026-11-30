@@ -67,6 +67,7 @@ def test_full_chain(kb: Path):
     assert (kb / "build" / "SNAPSHOT.md").exists()
     assert (kb / "build" / "rewrite.json").exists()
     r = run("verify", cwd=kb); assert r.returncode == 0, r.stdout  # three compile gates
+    assert "0 个问题" in r.stdout and "证明了什么" in r.stdout
 
     # recall: rewrite + candidate titles are searchable
     r = run("recall", "怎么查询订单", cwd=kb); assert r.returncode == 0, r.stderr
@@ -94,6 +95,58 @@ def test_gate2_drift_detects_change(kb: Path, tmp_path: Path):
     src.write_text(src.read_text() + "\nx")
     run("scan", str(src.parent), cwd=kb)
     r = run("drift", cwd=kb); assert "变化 1" in r.stdout and "待重审" in r.stdout
+    # 影响半径：源变了 → 点名波及的卡（含 owner）与待重审人；卡身 raw/x 对 manifest 的 x
+    r = run("drift", cwd=kb); assert "影响半径" in r.stdout and "owner=待审" in r.stdout
+    st = next((kb / "staging").glob("D-*.md"))
+    st.write_text(st.read_text().replace("owner: 待审", "owner: 王五"))
+    r = run("drift", cwd=kb); assert "待重审人 王五 1 张" in r.stdout and "owner=王五" in r.stdout
+
+
+def test_drift_degrades_loudly_on_broken_inputs(kb: Path, tmp_path: Path):
+    """复审 B2/B3/B4：产物损坏、坏卡、非 UTF-8 → 不崩、不静默、不输出 None，而是明说哪里不可信。"""
+    src = tmp_path / "docs" / "engineering" / "api.md"
+    run("scan", str(src.parent), cwd=kb); run("cards", cwd=kb)
+    src.write_text(src.read_text() + "\nx"); run("scan", str(src.parent), cwd=kb)
+    (kb / "build").mkdir(exist_ok=True)
+    for broken in ('{broken json', '{"entities": [], "edges": "oops", "rewrite": {}}'):
+        (kb / "build" / "ontology.json").write_text(broken, encoding="utf-8")
+        r = run("drift", cwd=kb)
+        assert r.returncode == 0 and "已审边统计不可信" in r.stdout and "Traceback" not in r.stderr, r.stdout + r.stderr
+    (kb / "build" / "ontology.json").unlink()
+    (kb / "staging" / "BROKEN.md").write_text("---\nname: 坏卡\n源 `raw/engineering/api.md`\n", encoding="utf-8")
+    (kb / "staging" / "bin.md").write_bytes(b"---\nid: BRK-2\n---\n\xff\xfe raw/engineering/x.md\n")
+    r = run("drift", cwd=kb)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "frontmatter 缺 id" in r.stdout and "UnicodeDecodeError" in r.stdout
+    assert "None" not in r.stdout and "Traceback" not in r.stderr
+
+
+def test_verify_lists_audited_edges(kb: Path):
+    """verify 在零问题时输出审计清单：每条边 → 审阅人 · 日期 · 源 sha，并明说证明了/没证明什么。"""
+    ex = next((kb / "blocks").rglob("EXAMPLE-001.md"))
+    doc = kb / "blocks" / "engineering" / "doc" / "D-Y.md"
+    doc.parent.mkdir(parents=True)
+    doc.write_text(ex.read_text().replace("id: EXAMPLE-001", "id: D-Y").replace("block: product", "block: engineering")
+                   .replace("owner: 张三", "owner: 李四").replace("type: Feature", "type: Doc")
+                   .replace("valid_from: 2026-01-01", "valid_from: 2026-01-01\nversion: 1")
+                   .replace("relates_to: []", "relates_to:\n  - rel: contains\n    from: EXAMPLE-001"), encoding="utf-8")
+    run("approve", "D-Y", "contains", "EXAMPLE-001", "ok", "--by", "李四", cwd=kb)
+    run("build", cwd=kb)
+    r = run("verify", cwd=kb); assert r.returncode == 0, r.stdout
+    assert "审计清单" in r.stdout and "EXAMPLE-001 --contains--> D-Y" in r.stdout and "by 李四" in r.stdout
+    assert "证明了什么" in r.stdout and "没证明什么" in r.stdout
+
+
+def test_verify_catches_stale_artefacts_after_card_edit(kb: Path):
+    """复审 A1：三道关只核源 sha。改了卡不重 build，产物就是旧的——verify 必须报「过期」而不是宣称「忠实抽取」。"""
+    ex = next((kb / "blocks").rglob("EXAMPLE-001.md"))
+    run("build", cwd=kb)
+    assert run("verify", cwd=kb).returncode == 0
+    ex.write_text(ex.read_text().replace("name: ", "name: 改过名 ", 1), encoding="utf-8")  # 源文件没动
+    r = run("verify", cwd=kb)
+    assert r.returncode == 1 and "[过期]" in r.stdout and "EXAMPLE-001" in r.stdout and "证明了什么" not in r.stdout, r.stdout
+    run("build", cwd=kb)
+    assert run("verify", cwd=kb).returncode == 0
 
 
 def test_no_config_is_a_clean_error(tmp_path: Path):

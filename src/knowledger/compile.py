@@ -276,11 +276,44 @@ def check_cmd(cfg: Config) -> int:
         print("先 `knowledger build`")
         return 1
     onto = _read_json(p, cfg.root)
-    probs = check(onto, cfg, fresh=extract(cfg))
+    fresh = extract(cfg)
+    probs = check(onto, cfg, fresh=fresh)
     for q in probs:
         print(f"  ✗ {q}")
-    print(f"三道关：{len(probs)} 个问题")
-    return 1 if probs else 0
+    if probs:
+        print(f"三道关：{len(probs)} 个问题")
+        return 1
+    # 零问题才值得出清单：每条边指向谁审的、源 sha 是否对得上。
+    # 三道关只核源 sha，不核卡内容——卡改了没重 build，产物就是旧的。
+    # extract() 是确定的（时间戳只在 meta），所以直接整块比：覆盖 name/owner/边/候选条目等全部字段，不用枚举也不会漏。
+    if onto["entities"] != fresh["entities"] or onto["edges"] != fresh["edges"]:
+        old, new = {e["id"]: e for e in onto["entities"]}, {e["id"]: e for e in fresh["entities"]}
+        diff_ids = sorted(k for k in old.keys() | new.keys() if old.get(k) != new.get(k))
+        print(f"  ✗ [过期] 卡已改但未重新 build（{len(diff_ids)} 张卡受影响）：{'、'.join(diff_ids[:8])}{'…' if len(diff_ids) > 8 else ''}")
+        print("三道关：产物与当前卡片不一致，先 `knowledger build`")
+        return 1
+    fmap = {e["id"]: e["evidence"].get("src_sha") for e in fresh["entities"]}
+    omap = {e["id"]: e["evidence"].get("src_sha") for e in onto["entities"]}
+    print(f"三道关：0 个问题 · {len(onto['entities'])} 张卡 · {len(onto['edges'])} 条边")
+    print("审计清单（每条边 → 审阅人 · 日期 · 源 sha 核对）：")
+    for ed in onto["edges"]:
+        r = ed.get("review") or {}
+        # 边声明在 from 卡上，但事实依据可能在 other 卡（如 Doc）。两端所有有源的卡都要对账：产物旧 sha vs 现在新 sha
+        ends = [x for x in (ed["from"], ed["other"]) if omap.get(x) is not None or fmap.get(x) is not None]
+        if not ends:
+            sha = "源sha —（两端均手工卡，无源）"
+        else:
+            marks = [f"{x[:9]}{'✓' if omap.get(x) == fmap.get(x) else '✗'}" for x in ends]
+            sha = "源sha " + " ".join(marks)
+        # 与 `review edges` 同口径：from 边 = 「我属于对方」→ 对方 --> 我；to 边 = 我 --> 对方
+        left, right = (ed["other"], ed["from"]) if ed["direction"] == "in" else (ed["from"], ed["other"])
+        if r.get("verdict") == "ok":
+            print(f"  {left} --{ed['rel']}--> {right}  by {r.get('by')}  at {r.get('at')}  {sha}")
+        else:
+            print(f"  ⚠ {left} --{ed['rel']}--> {right}  未经人审（关 6 归 check/build 管，不在这里）")
+    print("\n证明了什么：产物与当前卡片一致（卡改了会报「过期」）；源文档未漂移；标 ✓ 的边有人审记录且源 sha 对得上。")
+    print("没证明什么：事实本身是否正确（那是审阅人的判断）；关 1/3/6 归 `check`/`build`，不在本命令范围。")
+    return 0
 
 
 def recall_cmd(cfg: Config, query: str) -> int:
@@ -293,8 +326,49 @@ def recall_cmd(cfg: Config, query: str) -> int:
     return 0
 
 
-def drift(cfg: Config) -> int:
-    """Gate 2 alone: which raw/ sources changed since last `cards`."""
+def _blast(changed: list[str], cfg: Config) -> dict:
+    """影响半径：变了/没了的源 → 波及哪些卡（含 owner/块）、哪些已审边。源→卡靠卡身的 raw/ 行，不建新索引。
+    无主的 staging 卡也算：源变了它一样要重看，不能因为「没人认」就从待办里消失。
+    读不了的卡/产物只降级不中断（drift 是周维护命令，一张坏卡不该挡住整份报告），但一定说出来。"""
+    touched = set(changed)
+    # 不走 iter_cards：它会把无主 staging 卡滤掉，而源变了无主卡一样要重看
+    paths = [*(cfg.blocks_dir.rglob("*.md") if cfg.blocks_dir.exists() else []),
+             *(cfg.staging.rglob("*.md") if cfg.staging.exists() else [])]
+    hit, warnings_ = [], []
+    for card_path in sorted(paths):
+        if card_path.name.startswith("_"):
+            continue
+        try:
+            f, body = fm.read_card(card_path)
+        except (UnicodeDecodeError, OSError) as e:
+            warnings_.append(f"{card_path.relative_to(cfg.root)} 读不了（{type(e).__name__}），未计入影响半径")
+            continue
+        src = source_of(body, cfg)[0]
+        if src and src.removeprefix("raw/") in touched:   # 卡身写 raw/x，manifest 存 x
+            if f.get("id"):
+                hit.append(f)
+            else:
+                warnings_.append(f"{card_path.relative_to(cfg.root)} frontmatter 缺 id，未计入影响半径")
+    ids = {f.get("id") for f in hit}
+    edges = []
+    p = cfg.build / "ontology.json"
+    if p.exists() and ids:
+        try:
+            onto = _read_json(p, cfg.root)
+            edges = [ed for ed in onto["edges"]
+                     if (ed["from"] in ids or ed["other"] in ids) and (ed.get("review") or {}).get("verdict")]
+        except (GateError, KeyError, TypeError) as e:
+            warnings_.append(f"build/ontology.json 读不了（{e}），已审边统计不可信——先 `knowledger build`")
+    owners: dict[str, int] = {}
+    for f in hit:
+        o = f.get("owner") or "待审"
+        owners[o] = owners.get(o, 0) + 1
+    return {"cards": hit, "edges": edges, "owners": owners, "warnings": warnings_}
+
+
+def drift(cfg: Config, for_agent: bool = False) -> int:
+    """Gate 2 + 影响半径：哪些源变了 → 待重审的是哪些卡 / 边 / 谁。
+    for_agent=True（MCP）：没人认领的卡只报张数，不列 id/文件名——无主卡不算知识，不进 AI 产物，这里也不给它开枚举的口子。"""
     mp = cfg.ontology / "raw_manifest.json"
     if not mp.exists():
         print("先 `knowledger cards`")
@@ -308,8 +382,21 @@ def drift(cfg: Config) -> int:
         elif hashlib.sha256(f.read_bytes()).hexdigest()[:12] != it["sha"]:
             changed.append(it["path"])
     for c in changed:
-        print(f"  待重审 ← {c} 源已变")
+        print("  待重审 ← 源已变" if for_agent else f"  待重审 ← {c} 源已变")
     for g in gone:
-        print(f"  已删除 ← {g}")
+        print("  已删除" if for_agent else f"  已删除 ← {g}")
     print(f"源漂移：变化 {len(changed)} · 消失 {len(gone)}")
+    if changed or gone:
+        b = _blast(changed + gone, cfg)
+        owners = {o: n for o, n in b["owners"].items() if o != "待审"}
+        who = "，".join(f"{o} {n} 张" for o, n in sorted(owners.items(), key=lambda x: -x[1]))
+        unclaimed = b["owners"].get("待审", 0)
+        tail = (f" · 待重审人 {who}" if who else "") + (f" · {unclaimed} 张无主待认领" if unclaimed else "")
+        print(f"影响半径：波及 {len(b['cards'])} 张卡 · {len(b['edges'])} 条已审边{tail}")
+        # MCP 口径：没人认领的卡只报张数，不列 id/文件名/块——无主卡不算知识，不给枚举的口子
+        for f in b["cards"]:
+            if not (for_agent and (f.get("owner") or "待审") == "待审"):
+                print(f"  {f.get('id')}  {f.get('name')}  [{f.get('block')}]  owner={f.get('owner') or '待审'}")
+        for w in b["warnings"]:
+            print(f"  ⚠ {w}")
     return 0

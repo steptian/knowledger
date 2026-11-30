@@ -87,3 +87,29 @@ def test_mcp_claim(kb: Path):
             chk = await _call(s, "knowledger_check"); assert chk["passed"]
 
     asyncio.run(run())
+
+
+def test_mcp_drift_hides_unclaimed_cards(kb: Path):
+    """复审 B1：无主 staging 卡不算知识、不进 AI 产物——Agent 原本只能从 status 拿到计数，
+    drift 不能变成枚举无主卡的新口子。CLI 保留全量（人看），MCP 只报张数；已认领的卡照常点名。"""
+    import asyncio
+
+    (kb / "raw" / "misc").mkdir(parents=True)
+    secret = kb / "raw" / "misc" / "内部机密-张三.md"
+    secret.write_text("# 笔记\n", encoding="utf-8")
+    subprocess.run([sys.executable, "-m", "knowledger.cli", "cards"], cwd=kb, check=True, capture_output=True)
+    unclaimed_id = next((kb / "staging").glob("D-*.md")).stem
+    secret.write_text("# 笔记\n改了\n", encoding="utf-8")  # 源变 → drift 有东西可报
+
+    async def run():
+        async for s in _session(kb):
+            d = await _call(s, "knowledger_drift")
+            assert d["ok"] and "1 张无主待认领" in d["report"], d
+            assert unclaimed_id not in d["report"] and "内部机密" not in d["report"] and "misc" not in d["report"], d
+            st = await _call(s, "knowledger_status")
+            assert st["staging_cards"] == 1  # 计数仍是 Agent 原本就知道的口径
+    asyncio.run(run())
+
+    # 对照：同一下 CLI 给人看的是全量
+    r = subprocess.run([sys.executable, "-m", "knowledger.cli", "drift"], cwd=kb, capture_output=True, text=True)
+    assert unclaimed_id in r.stdout and "内部机密-张三.md" in r.stdout, r.stdout

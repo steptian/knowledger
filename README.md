@@ -35,45 +35,60 @@ knowledger 用一条流水线把两端焊住：进不要求先建 schema，出�
 - **载体中立。** markdown + frontmatter + git；产物全部可重建；AI 只挂 `build/SNAPSHOT.md`，永不直接读卡片。
 - **Agent 能跑完整审核动线。** 13 个 MCP 工具与 CLI 一一对应：`knowledger_status` → 列证据 → 问人 → `knowledger_approve` → `knowledger_check` → `knowledger_build`。
 - **待办总览页。** `knowledger open` 打开即是：待认领 / 需 OCR / 待审边，每项附可复制的 Agent 指令。图只看不改（编辑走表单，WebVOWL 用户研究的结论）。
+- **影响半径，不是「有待办」。** 源文档一改，`drift` 直接点名波及哪些卡、哪些已审边、该找谁重审——无主的卡也不会从待办里消失。读不了的卡/产物只降级不中断，但一定说出来。
+- **verify 说清证明了什么。** 零问题时逐条列出「边 → 审阅人 · 日期 · 源 sha」，并声明边界：它核对了产物与当前卡片一致、源没漂移；不证明事实本身为真，也不越权替关 1/3/6 背书。卡改了没重 build → 报「过期」而不是放行。
 - **核心零第三方依赖。** 一条 `pip install` 就能跑通全闭环；LLM / OCR / 飞书全是插件点，不是依赖。
 
 ## 实测
 
 以下数据全部来自本仓真实运行，非估算：
 
-- **零依赖，装完就是全部**：干净 venv `pip install knowledger` 后，site-packages 里只有 knowledger 自己（0 个第三方包；MCP 支持是可选 extra）。核心 **1,948 行 Python**。
+- **零依赖，装完就是全部**：干净 venv `pip install knowledger` 后，site-packages 里只有 knowledger 自己（0 个第三方包；MCP 支持是可选 extra）。核心 **2,035 行 Python**。
 - **性能**：一份 **2,600+ 行的真实业务 Excel**（sharedStrings / 内联字符串 / 数值 / 稀疏行列混合），`zipfile + ElementTree` 抽取耗时 **59 ms**，产出 3,689 行旁车 `.md`。
-- **26 个端到端测试**：六道关全链路、docx/xlsx 抽取与旁车过期重抽、坏文件不杀整轮、无主块拒绝写入。`python -m pytest tests/` 可复现。
+- **30 个端到端测试**：六道关全链路、docx/xlsx 抽取与旁车过期重抽、坏文件不杀整轮、无主块拒绝写入；复审后加锁：卡改了没重 build → verify 报过期、MCP 不枚举无主卡、坏产物/坏卡只降级不 traceback。`python -m pytest tests/` 可复现。
 - **真实输出**（虚构数据，从 init 到 verify 一条龙，未删减错误路径）：
 
   ```text
   $ knowledger init . --name 订单知识库
   $ knowledger scan docs && knowledger cards
-  cards：1 张 → staging/，候选条目 6 条          # 「概述」章节被跳过
-  $ knowledger claim D-3DA225F1 --by 李四
-  ✓ D-3DA225F1 认领：owner 李四 @ engineering → blocks/engineering/doc/D-3DA225F1.md
+  scan：新增/更新 1 份 → raw/
+  cards：1 张 → staging/，候选条目 4 条            # 「概述」章节被跳过
+  $ knowledger claim D-F596279C --by 李四
+  ✓ D-F596279C 认领：owner 李四 @ engineering → blocks/engineering/doc/D-F596279C.md（status 仍为 draft）
   $ knowledger check                            # 未经人审的边被关 6 拦下
-      关6 边 D-3DA225F1 --contains--> BF-REFUND-01 未经人审（需 review.verdict: ok|wrong）
-  $ knowledger approve D-3DA225F1 contains BF-REFUND-01 ok --by 李四 "归属正确"
-  ✓ D-3DA225F1 --contains--> BF-REFUND-01  ok
+  ✗ blocks/engineering/doc/D-F596279C.md
+      关6 边 D-F596279C --contains--> BF-REFUND-01 未经人审（需 review.verdict: ok|wrong）
+
+  2 条实例，1 条不通过
+  $ knowledger approve D-F596279C contains BF-REFUND-01 ok --by 李四 "归属正确"
+  ✓ D-F596279C --contains--> BF-REFUND-01  ok  （归属正确）
   $ knowledger check && knowledger build && knowledger verify
-  3 条实例，0 条不通过
-  build：3 张卡 → 1 条边 → 9 个 rewrite 词；0 个问题
-  三道关：0 个问题
+
+  2 条实例，0 条不通过
+  build：2 张卡 → 1 条边 → 9 个 rewrite 词；0 个问题 → build/SNAPSHOT.md
+  三道关：0 个问题 · 2 张卡 · 1 条边
+  审计清单（每条边 → 审阅人 · 日期 · 源 sha 核对）：
+    BF-REFUND-01 --contains--> D-F596279C  by 李四  at 2026-11-30T11:06:26  源sha D-F596279✓
+
+  证明了什么：产物与当前卡片一致（卡改了会报「过期」）；源文档未漂移；标 ✓ 的边有人审记录且源 sha 对得上。
+  没证明什么：事实本身是否正确（那是审阅人的判断）；关 1/3/6 归 `check`/`build`，不在本命令范围。
+  $ echo "x" >> docs/orders-api.md && knowledger scan docs && knowledger drift   # 源变了
+  待重审 ← docs/orders-api.md 源已变
+  影响半径：波及 1 张卡 · 1 条已审边 · 待重审人 李四 1 张
+    D-F596279C  orders-api.md  [engineering]  owner=李四
   ```
 
   编译出的 AI 快照（节选，真实）：
 
   ```markdown
-  ## engineering（2）
+  ## engineering（1）
 
-  ### Feature BF-REFUND-01 · 退款规则
-  owner 李四 · status active
-
-  ### Doc D-3DA225F1 · orders-api.md
+  ### Doc D-F596279C · orders-api.md
   owner 李四 · status active · 源 `raw/docs/orders-api.md`
+  - 订单创建
   - `POST /orders` 创建订单
-  - 仅退款
+  - `GET /orders/{id}` 查询订单
+  - `POST /orders/{id}/refund` 仅退款
   ```
 
 ## 与同类项目的差异
@@ -86,7 +101,7 @@ knowledger 用一条流水线把两端焊住：进不要求先建 schema，出�
 | 审核 | schema 级一次性门 / PR-diff 粒度 | 实体在文本里，非关系图 | 无 | 逐条边带两端定义+源文行的持续流程 |
 | 权限 | 无 owners 概念 | 角色制（部署重） | 无 | owners 表 = 写权 = 审批权，CLI/MCP 同表 |
 | 依赖 | 必须有 LLM API key 等 | Web 服务+数据库 | 站点插件 | 核心零依赖，LLM 是可插加速器 |
-| 漂移治理 | schema 用途漂移检测 | 无 | 无 | sha 指纹 drift：源文档变了 → 卡自动待重审 |
+| 漂移治理 | schema 用途漂移检测 | 无 | 无 | sha 指纹 drift：源文档变了 → 影响半径报告（波及哪些卡 / 已审边 / 待重审人） |
 | AI 侧接口 | MCP 只读 / Obsidian vault | — | llms.txt / MCP | SNAPSHOT + recall + 13 MCP 工具（含 owner 门禁的写） |
 
 三句话版本：
@@ -123,13 +138,15 @@ knowledger build              # → build/ontology.json  SNAPSHOT.md  rewrite.js
 knowledger graph              # Mermaid 文本——贴飞书 / Notion / Obsidian
 knowledger open               # 待办总览：待认领 / 需 OCR / 待审边
 knowledger recall "怎么取消订单"   # 给 LLM 的材料包，不是规则
-knowledger drift              # 哪些源文档变了 → 待重审
+knowledger drift              # 哪些源文档变了 → 波及哪些卡/边/谁（影响半径）
 knowledger lark https://xx.feishu.cn/wiki/XXX   # 飞书文档经 lark-cli 拉 markdown 进 raw/feishu/
 ```
 
 ## 审核动线（Agent 视角，走 MCP）
 
 `knowledger_status`（谁拥有哪个块）→ `knowledger_review_edges`（待审边带两端定义和源文行）→ *Agent 念给 owner 听，owner 说 对 / 错 / 错在哪端* → `knowledger_approve(by=<owner>)` → `knowledger_check` 必须过 → `knowledger_build`。Agent 自编一个名字，会被拒并收到提示。owner 的那一个字是全流程唯一没有工具的步骤——故意的。
+
+同一张表管 CLI 和 MCP，但输出口径可以不同：`knowledger_drift` 对 Agent 只报「N 张无主待认领」，不列 id / 文件名 / 目录；人跑 CLI 的 `knowledger drift` 看全量。没人认领的内容不算知识，Agent 知道有东西待认领就够了，枚举的口子不开。
 
 ## 一张索引卡长什么样
 
@@ -223,6 +240,7 @@ common_required: [id, type, name, owner, block, status, sources]
 - 核心包不带 OCR、飞书抓取、向量库——每个都要凭证或外部命令。插件点已留（`ocr_cmd` / `knowledger lark` 走外部 lark-cli）；Notion 明确不做。
 - 不做实时协作。git 冲突就是协作。
 - 不做 OWL 推理机。九种关系类型，人审比配推理机快。
+- 不给 Agent 开枚举无主卡的口子。没人认领的 staging 卡不进 AI 产物，MCP 只返回张数；要看是哪张，人打开 `knowledger open`。
 
 ## 设计依据
 

@@ -256,6 +256,8 @@ def build(cfg: Config) -> int:
     (cfg.build / "graph.mmd").write_text(mermaid(cfg, onto), encoding="utf-8")
     from .graph_html import write_html
     write_html(cfg)
+    from .review_html import write_review_html
+    write_review_html(cfg)   # graph.html 有「候选审核 →」链接，build 时一并生成免 404
     snap = write_snapshot(cfg, onto)
     # 关 1/3/6 与 `knowledger check` 读同一张表。产物照常写出（图要能看待审项），不过关就非零退出
     probs = check(onto, cfg) + [
@@ -314,6 +316,56 @@ def check_cmd(cfg: Config) -> int:
     print("\n证明了什么：产物与当前卡片一致（卡改了会报「过期」）；源文档未漂移；标 ✓ 的边有人审记录且源 sha 对得上。")
     print("没证明什么：事实本身是否正确（那是审阅人的判断）；关 1/3/6 归 `check`/`build`，不在本命令范围。")
     return 0
+
+
+# ---------- review UI（候选审核页） ----------
+def _candidates_with_ctx(body: list[str]) -> list[dict]:
+    """卡正文的候选条目区 → [{n, mark, text, line, ctx:±2行上下文}]。
+    mark 有 •/§ 两种；api 行（ingest 的 candidate_tag 写反引号 METHOD /path）mark=None——不能丢，否则审核页与 parse_candidates 计数漂移。"""
+    cands, in_sec = [], False
+    for i, line in enumerate(body):
+        if line.startswith("## 候选条目（"):
+            in_sec = True
+            continue
+        if in_sec and line.startswith("## "):
+            in_sec = False
+        if not in_sec:
+            continue
+        m = re.match(r"(\d+)\. (?:([•§])\s*)?(.*)", line)
+        if not m or not m.group(3).strip():
+            continue
+        ctx = [x for x in body[max(0, i - 2):i + 3] if x.strip()][:4]
+        cands.append({"n": int(m.group(1)), "mark": m.group(2), "text": m.group(3).strip(), "line": i + 1, "ctx": ctx})
+    return cands
+
+
+def review_data(cfg: Config) -> dict:
+    """候选审核页的数据：每张卡的候选条目 + 源文上下文 + 已有裁决。
+    裁决持久层是 ontology/review-decisions.json（cards 重跑不碰它）；页面只生成和展示，落地走下载文件。"""
+    cards = []
+    # 不走 iter_cards：它滤掉无主 staging 卡，而候选裁决本来就发生在认领前——审核页是 CLI/人口径，收全量
+    paths = [*(cfg.blocks_dir.rglob("*.md") if cfg.blocks_dir.exists() else []),
+             *(cfg.staging.rglob("*.md") if cfg.staging.exists() else [])]
+    for p in sorted(paths):
+        if p.name.startswith("_"):
+            continue
+        f, body = fm.read_card(p)
+        cands = _candidates_with_ctx(body.splitlines())
+        if cands:
+            cards.append({"id": f.get("id") or p.stem, "name": f.get("name") or p.name, "block": f.get("block") or "?",
+                          "status": f.get("status") or "draft", "file": str(p.relative_to(cfg.root)), "candidates": cands})
+    dec_path = cfg.ontology / "review-decisions.json"
+    decisions = {}
+    if dec_path.exists():
+        try:
+            decisions = _read_json(dec_path, cfg.root).get("decisions", {})
+        except GateError:
+            decisions = {}
+    total = sum(len(c["candidates"]) for c in cards)
+    return {"name": cfg.name, "cards": cards, "decisions": decisions,
+            "meta": {"cards": len(cards), "candidates": total,
+                     "dot": sum(1 for c in cards for x in c["candidates"] if x["mark"] == "•"),
+                     "sec": sum(1 for c in cards for x in c["candidates"] if x["mark"] == "§")}}
 
 
 def recall_cmd(cfg: Config, query: str) -> int:

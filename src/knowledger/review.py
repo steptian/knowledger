@@ -145,13 +145,18 @@ def _review_tree(cfg: Config, block: str | None) -> int:
     return 0
 
 
-def open_html(cfg: Config) -> int:
+def open_html(cfg: Config, what: str = "graph") -> int:
     import webbrowser
-    p = cfg.build / "graph.html"
-    if not p.exists():
-        print("先 `knowledger build`")
-        return 1
-    print(f"{p}\n  图是看的，改是 CLI：选中节点 → 右侧「交给 Agent」→ 复制 → 贴给 WorkBuddy / 豆包")
+    if what == "review":
+        from .review_html import write_review_html
+        p = write_review_html(cfg)
+        print(f"{p}\n  键盘流：1 升实例 / 0 跳过 / ? 待定 / j k 上下 / u 撤销；裁完「下载 decisions.json」放回 ontology/，再把「复制 Agent 指令」交给 Agent")
+    else:
+        p = cfg.build / "graph.html"
+        if not p.exists():
+            print("先 `knowledger build`")
+            return 1
+        print(f"{p}\n  图是看的，改是 CLI：选中节点 → 右侧「交给 Agent」→ 复制 → 贴给 WorkBuddy / 豆包")
     webbrowser.open(p.resolve().as_uri())
     return 0
 

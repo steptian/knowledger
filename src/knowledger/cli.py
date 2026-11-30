@@ -116,8 +116,9 @@ def main(argv: list[str] | None = None) -> int:
     cl.set_defaults(fn=lambda a: review.claim(load_cfg(), a.card, a.block, a.owner, a.by))
     sp.add_parser("graph", help="输出 Mermaid 关系图文本（贴飞书/Notion 即可看）").set_defaults(
         fn=lambda x: review.mermaid_cmd(load_cfg()))
-    sp.add_parser("open", help="在浏览器打开 build/graph.html（待办总览：待认领 / 需 OCR / 待审边；选中节点 → 复制给 Agent 的命令）").set_defaults(
-        fn=lambda x: review.open_html(load_cfg()))
+    o_ = sp.add_parser("open", help="浏览器打开 build/ 下的页面：graph（默认，待办总览）或 review（候选审核，键盘流）")
+    o_.add_argument("what", nargs="?", choices=["graph", "review"], default="graph")
+    o_.set_defaults(fn=lambda x: review.open_html(load_cfg(), x.what))
     sp.add_parser("serve", help="以 MCP server 启动（stdio）。需 pip install knowledger[mcp]").set_defaults(fn=_serve)
     ap_ = sp.add_parser("approve", help="人审一条边（关 6）")
     for k in ("card", "rel", "other", "verdict"):

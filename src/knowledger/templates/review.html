@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>__NAME__ · 候选审核</title>
+<style>
+:root{--bg:#faf8f5;--fg:#1f2937;--mut:#6b7280;--green:#059669;--amber:#d97706;--red:#dc2626;--card:#fff;--line:#e5e1da}
+*{box-sizing:border-box;margin:0}
+body{font:15px/1.6 -apple-system,"PingFang SC",sans-serif;background:var(--bg);color:var(--fg);display:flex;height:100vh}
+#side{width:250px;border-right:1px solid var(--line);overflow-y:auto;padding:12px;background:var(--card)}
+#side h1{font-size:14px;margin-bottom:8px}
+#side .c{padding:6px 8px;border-radius:6px;cursor:pointer;font-size:13px;margin-bottom:2px;word-break:break-all}
+#side .c.on{background:#eef2f7;font-weight:600}
+#side .c .p{float:right;color:var(--mut);font-size:11px}
+#side .done{color:var(--green)}
+#main{flex:1;display:flex;flex-direction:column;overflow:hidden}
+#top{padding:10px 20px;border-bottom:1px solid var(--line);background:var(--card);display:flex;gap:16px;align-items:center;flex-wrap:wrap}
+#prog{font-size:13px;color:var(--mut)}
+#prog b{color:var(--fg)}
+button{border:1px solid var(--line);background:var(--card);border-radius:6px;padding:6px 12px;cursor:pointer;font-size:13px}
+button:hover{background:#f0ede7}
+#body{flex:1;overflow-y:auto;padding:32px 48px;max-width:860px}
+.k{display:inline-block;font-size:11px;border-radius:4px;padding:1px 7px;margin-right:8px;vertical-align:2px}
+.dot{background:#d1fae5;color:var(--green)}
+.sec{background:#eee;color:var(--mut)}
+#text{font-size:22px;font-weight:600;margin:14px 0 6px;word-break:break-all}
+#meta{color:var(--mut);font-size:12px;margin-bottom:18px}
+#ctx{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px 16px;font:12px/1.7 ui-monospace,monospace;white-space:pre-wrap;word-break:break-all;color:#374151}
+#ctx .hl{background:#fef3c7}
+#cur{color:var(--mut);font-size:13px;margin-top:18px}
+#verdict{margin-top:14px;font-size:14px}
+.v{display:inline-block;border-radius:6px;padding:2px 10px;font-size:12px;margin-right:6px}
+.skip{background:#f3f4f6;color:var(--mut)}
+.promote{background:#d1fae5;color:var(--green)}
+.pending{background:#fef3c7;color:var(--amber)}
+#keys{padding:8px 20px;border-top:1px solid var(--line);background:var(--card);color:var(--mut);font-size:12px}
+kbd{border:1px solid var(--line);border-radius:4px;padding:0 5px;font-family:inherit;background:#fff}
+#end{text-align:center;color:var(--mut);padding:60px 0}
+#fbtns{margin-left:auto;display:flex;gap:8px}
+</style>
+</head>
+<body>
+<nav id="side"><h1>__NAME__</h1><div id="cards"></div></nav>
+<div id="main">
+  <div id="top">
+    <span id="prog"></span>
+    <span id="fbtns">
+      <button id="ftoggle">只看未裁</button>
+      <button id="dl">下载 decisions.json</button>
+      <button id="cp">复制 Agent 指令</button>
+    </span>
+  </div>
+  <div id="body"><div id="end">没有候选条目</div></div>
+  <div id="keys">
+    <kbd>1</kbd>升实例 · <kbd>0</kbd>跳过 · <kbd>?</kbd>待定 · <kbd>j/k</kbd>或<kbd>←→</kbd>上下条 · <kbd>u</kbd>撤销 · <kbd>[</kbd><kbd>]</kbd>换卡 · <kbd>f</kbd>只看未裁
+  </div>
+</div>
+<script>
+const DATA = __DATA__;
+const LS = "knowledger-review";
+// 本地未落盘的裁决（页面刷新不丢）；文件里的 decisions 是基线，localStorage 优先
+const local = JSON.parse(localStorage.getItem(LS) || "{}");
+let curQ = null;   // 当前条目（render 时赋值）；撤销链接走全局函数，避免 javascript:URI 引用局部作用域
+function decide(card, n, v, text){
+  if(v===null){ if(local[card]) delete local[card][n]; }
+  else { (local[card]=local[card]||{})[n]={verdict:v, text:text||"", by:"step@page", at:new Date().toISOString()}; }
+  clean(); localStorage.setItem(LS, JSON.stringify(local)); render(); }
+function undoCur(){ if(curQ) decide(curQ.card, curQ.n, null); }
+function clean(){ for(const c in local){ if(!local[c]||!Object.keys(local[c]).length) delete local[c]; } }
+function verdict(card,n){ return (local[card]&&local[card][n]) ? local[card][n].verdict : ((DATA.decisions[card]||{})[n]||{}).verdict||null; }
+const DEC_REASON = (card,n)=> ((local[card]&&local[card][n])||{}).reason || ((DATA.decisions[card]||{})[n]||{}).reason||"";
+
+// 队列：未裁在前；• 先于 §；同级按卡分组
+const Q = [];
+for(const c of DATA.cards) for(const x of c.candidates) Q.push({card:c.id, cardName:c.name, block:c.block, status:c.status, ...x});
+const rank = q => (verdict(q.card,q.n)?1:0)*10 + (q.mark==="•"?0:1);
+Q.sort((a,b)=>rank(a)-rank(b)|| a.card.localeCompare(b.card) || a.n-b.n);
+let cur = 0, onlyOpen = false;
+
+function filtered(){ return onlyOpen ? Q.filter(q=>!verdict(q.card,q.n)) : Q; }
+function stats(){ const d = Q.filter(q=>verdict(q.card,q.n)); return {done:d.length, total:Q.length,
+  promote:d.filter(q=>verdict(q.card,q.n)==="promote").length, skip:d.filter(q=>verdict(q.card,q.n)==="skip").length}; }
+
+function render(){
+  const s = stats();
+  const fq = filtered();
+  curQ = fq[Math.min(cur, fq.length-1)] || null;
+  document.getElementById("prog").innerHTML =
+    `<b>${s.done}/${s.total}</b> 已裁（升 <b style="color:var(--green)">${s.promote}</b> · 跳 <span style="color:var(--mut)">${s.skip}</span>）` +
+    ` · • ${DATA.meta.dot} · § ${DATA.meta.sec}` + (onlyOpen?" · <b>只看未裁</b>":"");
+  // 侧栏：每张卡的进度（高亮跟 curQ 走，onlyOpen 子集下不错位）
+  document.getElementById("cards").innerHTML = DATA.cards.map(c=>{
+    const t=c.candidates.length, d=c.candidates.filter(x=>verdict(c.id,x.n)).length;
+    return `<div class="c ${curQ&&curQ.card===c.id?"on":""}" data-id="${esc(c.id)}">${esc(c.name)}<span class="p ${d===t?"done":""}">${d}/${t}</span></div>`;
+  }).join("");
+  document.querySelectorAll("#cards .c").forEach(el=>el.onclick=()=>jumpCard(el.dataset.id));
+  const q = curQ;
+  const b = document.getElementById("body");
+  if(!q){ b.innerHTML = `<div id="end">${s.done===s.total&&s.total?"全部裁决完成 ✓ 下一步：下载 decisions.json 放回 ontology/ ，然后让 Agent 处理升实例清单":"没有候选条目"}</div>`; return; }
+  const v = verdict(q.card,q.n);
+  const stale = v && (local[q.card]&&local[q.card][q.n]&&local[q.card][q.n].text ? local[q.card][q.n].text!==q.text : ((DATA.decisions[q.card]||{})[q.n]||{}).text ? ((DATA.decisions[q.card]||{})[q.n].text!==q.text) : false);
+  b.innerHTML = `
+    <div><span class="k ${q.mark==="•"?"dot":"sec"}">${q.mark==="•"?"事实":q.mark==="§"?"章节":"API"}</span>
+    <span style="color:var(--mut);font-size:13px">${esc(q.cardName)} · ${esc(q.block)} 块 · 卡 ${esc(q.status)}</span>
+    <span style="float:right;color:var(--mut);font-size:12px">${fq.indexOf(q)+1} / ${fq.length}</span></div>
+    <div id="text">${esc(q.text)}</div>
+    <div id="meta">卡 ${esc(q.card)} · 候选 #${q.n} · 正文第 ${q.line} 行${stale?` · <span style="color:var(--red)">⚠ 候选文本已变，旧裁决可能失配，请重裁</span>`:""}</div>
+    <div id="ctx">${esc((q.ctx||[]).join("\n")).replace(esc(q.text), `<span class="hl">${esc(q.text)}</span>`)}</div>
+    <div id="verdict">${v?`<span class="v ${v}">${{promote:"升实例",skip:"跳过",pending:"待定"}[v]}</span>${DEC_REASON(q.card,q.n)?`<span style="color:var(--mut);font-size:12px">${esc(DEC_REASON(q.card,q.n))}</span>`:""} <a href="javascript:undoCur()" style="color:var(--mut)">撤销</a>`:`<span style="color:var(--mut)">按 <kbd>1</kbd> 升实例 / <kbd>0</kbd> 跳过 / <kbd>?</kbd> 待定</span>`}</div>`;
+}
+function esc(s){return (s||"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;")}
+function move(d){ const f=filtered(); cur=Math.max(0,Math.min(f.length-1,cur+d)); render(); }
+function jumpCard(id){ const i=filtered().findIndex(q=>q.card===id); if(i>=0){cur=i;render();} }
+function download(){
+  const merged = JSON.parse(JSON.stringify(DATA.decisions));
+  const ids = new Set(DATA.cards.map(c=>c.id));
+  for(const c of Object.keys(merged)) if(!ids.has(c)) delete merged[c];   // 已换 id 的孤儿键不再随导出流转
+  for(const c in local) for(const n in local[c]) { merged[c]=merged[c]||{}; merged[c][n]=local[c][n]; }
+  const blob = new Blob([JSON.stringify({version:1, generated_at:new Date().toISOString(), decisions:merged},null,1)],{type:"application/json"});
+  const a=document.createElement("a"); a.href=URL.createObjectURL(blob); a.download="review-decisions.json"; a.click();
+  this.textContent="已下载 → 放回 ontology/ 后点我清本地"; this.onclick=()=>{ localStorage.removeItem(LS); location.reload(); };
+}
+function copyAgent(){
+  const ps=[]; for(const q of Q) if(verdict(q.card,q.n)==="promote") ps.push(q);
+  if(!ps.length){ alert("还没有「升实例」的裁决"); return; }
+  const txt = "以下候选已由我裁决为「升实例」，逐条处理：给我看该条在源文档的小节全文，按 knowledger add 的格式建实例卡（type 按内容判断 Product/Playbook/Doc，owner: step），建完给我清单确认，然后 knowledger check && knowledger build。\\n\\n" +
+    ps.map(q=>`- ${q.card} #${q.n} 〔${q.mark==="•"?"事实":"章节"}〕${q.text}`).join("\n");
+  navigator.clipboard.writeText(txt); this.textContent="已复制 ✓"; setTimeout(()=>this.textContent="复制 Agent 指令",1500);
+}
+document.getElementById("dl").onclick=download;
+document.getElementById("cp").onclick=copyAgent;
+document.getElementById("ftoggle").onclick=()=>{onlyOpen=!onlyOpen;cur=0;document.getElementById("ftoggle").style.fontWeight=onlyOpen?"700":"400";render();};
+document.addEventListener("keydown",e=>{
+  if(e.target.tagName==="INPUT") return;
+  const q=filtered()[Math.min(cur,filtered().length-1)]; if(!q) return;
+  if(e.key==="1") decide(q.card,q.n,"promote",q.text);
+  else if(e.key==="0") decide(q.card,q.n,"skip",q.text);
+  else if(e.key==="?") decide(q.card,q.n,"pending",q.text);
+  else if(e.key==="u"){ decide(q.card,q.n,null); }
+  else if(e.key==="j"||e.key==="ArrowRight"){move(1);e.preventDefault();}
+  else if(e.key==="k"||e.key==="ArrowLeft"){move(-1);e.preventDefault();}
+  else if(e.key==="f"){onlyOpen=!onlyOpen;cur=0;render();}
+  else if(e.key==="["){ const i=DATA.cards.findIndex(c=>c.id===q.card); jumpCard(DATA.cards[Math.max(0,i-1)].id); }
+  else if(e.key==="]"){ const i=DATA.cards.findIndex(c=>c.id===q.card); jumpCard(DATA.cards[Math.min(DATA.cards.length-1,i+1)].id); }
+});
+render();
+</script>
+</body>
+</html>

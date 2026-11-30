@@ -105,3 +105,10 @@ def test_review_html_undo_wiring_static():
     assert "delete local[card][n]" in tpl, "G1 修复形态"
     assert "javascript:decide(" not in tpl, "G2：javascript:URI 不得引用局部变量"
     assert "function undoCur()" in tpl, "G2 修复形态：全局撤销函数"
+
+
+def test_review_html_filter_ui_static():
+    """状态过滤器回归：五态过滤按钮组 + f 键循环；单开关 ftoggle 不得回流。"""
+    tpl = (Path(__file__).resolve().parent.parent / "src/knowledger/templates/review.html").read_text(encoding="utf-8")
+    assert 'const FILTERS' in tpl and '"promote"' in tpl and '"skip"' in tpl and '"pending"' in tpl
+    assert "ftoggle" not in tpl and "onlyOpen" not in tpl

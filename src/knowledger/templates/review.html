@@ -45,7 +45,7 @@ kbd{border:1px solid var(--line);border-radius:4px;padding:0 5px;font-family:inh
   <div id="top">
     <span id="prog"></span>
     <span id="fbtns">
-      <button id="ftoggle">只看未裁</button>
+      <span id="filters"></span>
       <button id="dl">下载 decisions.json</button>
       <button id="cp">复制 Agent 指令</button>
     </span>
@@ -75,9 +75,10 @@ const Q = [];
 for(const c of DATA.cards) for(const x of c.candidates) Q.push({card:c.id, cardName:c.name, block:c.block, status:c.status, ...x});
 const rank = q => (verdict(q.card,q.n)?1:0)*10 + (q.mark==="•"?0:1);
 Q.sort((a,b)=>rank(a)-rank(b)|| a.card.localeCompare(b.card) || a.n-b.n);
-let cur = 0, onlyOpen = false;
+let cur = 0, filter = "open";   // all | open | promote | skip | pending
+const FILTERS = [["open","未裁"],["promote","已升"],["skip","已跳"],["pending","待定"],["all","全部"]];
 
-function filtered(){ return onlyOpen ? Q.filter(q=>!verdict(q.card,q.n)) : Q; }
+function filtered(){ return filter==="all" ? Q : Q.filter(q=>filter==="open" ? !verdict(q.card,q.n) : verdict(q.card,q.n)===filter); }
 function stats(){ const d = Q.filter(q=>verdict(q.card,q.n)); return {done:d.length, total:Q.length,
   promote:d.filter(q=>verdict(q.card,q.n)==="promote").length, skip:d.filter(q=>verdict(q.card,q.n)==="skip").length}; }
 
@@ -87,8 +88,13 @@ function render(){
   curQ = fq[Math.min(cur, fq.length-1)] || null;
   document.getElementById("prog").innerHTML =
     `<b>${s.done}/${s.total}</b> 已裁（升 <b style="color:var(--green)">${s.promote}</b> · 跳 <span style="color:var(--mut)">${s.skip}</span>）` +
-    ` · • ${DATA.meta.dot} · § ${DATA.meta.sec}` + (onlyOpen?" · <b>只看未裁</b>":"");
-  // 侧栏：每张卡的进度（高亮跟 curQ 走，onlyOpen 子集下不错位）
+    ` · • ${DATA.meta.dot} · § ${DATA.meta.sec}`;
+  document.getElementById("filters").innerHTML = FILTERS.map(([k,label])=>{
+    const n = k==="all" ? Q.length : (k==="open" ? Q.filter(q=>!verdict(q.card,q.n)).length : Q.filter(q=>verdict(q.card,q.n)===k).length);
+    return `<button data-f="${k}" style="font-weight:${filter===k?"700":"400"}">${label} ${n}</button>`;
+  }).join("");
+  document.querySelectorAll("#filters button").forEach(el=>el.onclick=()=>setFilter(el.dataset.f));
+  // 侧栏：每张卡的进度（高亮跟 curQ 走，过滤子集下不错位）
   document.getElementById("cards").innerHTML = DATA.cards.map(c=>{
     const t=c.candidates.length, d=c.candidates.filter(x=>verdict(c.id,x.n)).length;
     return `<div class="c ${curQ&&curQ.card===c.id?"on":""}" data-id="${esc(c.id)}">${esc(c.name)}<span class="p ${d===t?"done":""}">${d}/${t}</span></div>`;
@@ -129,7 +135,7 @@ function copyAgent(){
 }
 document.getElementById("dl").onclick=download;
 document.getElementById("cp").onclick=copyAgent;
-document.getElementById("ftoggle").onclick=()=>{onlyOpen=!onlyOpen;cur=0;document.getElementById("ftoggle").style.fontWeight=onlyOpen?"700":"400";render();};
+function setFilter(k){ filter=k; cur=0; render(); }
 document.addEventListener("keydown",e=>{
   if(e.target.tagName==="INPUT") return;
   const q=filtered()[Math.min(cur,filtered().length-1)]; if(!q) return;
@@ -139,7 +145,7 @@ document.addEventListener("keydown",e=>{
   else if(e.key==="u"){ decide(q.card,q.n,null); }
   else if(e.key==="j"||e.key==="ArrowRight"){move(1);e.preventDefault();}
   else if(e.key==="k"||e.key==="ArrowLeft"){move(-1);e.preventDefault();}
-  else if(e.key==="f"){onlyOpen=!onlyOpen;cur=0;render();}
+  else if(e.key==="f"){ const i=FILTERS.findIndex(([k])=>k===filter); setFilter(FILTERS[(i+1)%FILTERS.length][0]); }
   else if(e.key==="["){ const i=DATA.cards.findIndex(c=>c.id===q.card); jumpCard(DATA.cards[Math.max(0,i-1)].id); }
   else if(e.key==="]"){ const i=DATA.cards.findIndex(c=>c.id===q.card); jumpCard(DATA.cards[Math.min(DATA.cards.length-1,i+1)].id); }
 });

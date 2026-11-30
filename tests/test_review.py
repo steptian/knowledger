@@ -112,3 +112,25 @@ def test_review_html_filter_ui_static():
     tpl = (Path(__file__).resolve().parent.parent / "src/knowledger/templates/review.html").read_text(encoding="utf-8")
     assert 'const FILTERS' in tpl and '"promote"' in tpl and '"skip"' in tpl and '"pending"' in tpl
     assert "ftoggle" not in tpl and "onlyOpen" not in tpl
+
+
+def test_review_import_three_states(kb: Path, tmp_path: Path, monkeypatch):
+    """review import 三态：合法导入落地并统计 / 坏 JSON 明确报错 / 无文件明确报错（NameError 回归）。"""
+    from knowledger.review import import_review
+    good = tmp_path / "good.json"
+    good.write_text(json.dumps({"version": 1, "decisions": {"D-1": {"1": {"verdict": "promote", "by": "t", "at": "n"}}}}), encoding="utf-8")
+    assert import_review(load(kb), str(good)) == 0
+    landed = json.loads((kb / "ontology" / "review-decisions.json").read_text(encoding="utf-8"))
+    assert landed["decisions"]["D-1"]["1"]["verdict"] == "promote"
+
+    bad = tmp_path / "bad.json"
+    bad.write_text("{broken", encoding="utf-8")
+    assert import_review(load(kb), str(bad)) == 1
+    missing = tmp_path / "nope.json"
+    assert import_review(load(kb), str(missing)) == 1
+
+    # Downloads 无文件的引导文案（monkeypatch home 到空目录，不碰真实 Downloads）
+    monkeypatch.setattr("pathlib.Path.home", lambda: tmp_path / "empty-home")
+    (tmp_path / "empty-home").mkdir()
+    (tmp_path / "kb" / "ontology").mkdir(parents=True, exist_ok=True)
+    assert import_review(load(kb), None) == 1

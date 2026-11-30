@@ -10,8 +10,10 @@ judgeable unit, with evidence next to the verdict. Nobody "approves an ontology"
 """
 from __future__ import annotations
 
+import json
 import re
 from datetime import datetime
+from pathlib import Path
 
 from . import fm
 from .config import Config
@@ -56,7 +58,9 @@ def _source_lines(cfg: Config, body: str, names: list[str]) -> list[str]:
     return hits[:12]
 
 
-def run(cfg: Config, what: str, block: str | None) -> int:
+def run(cfg: Config, what: str, block: str | None, file: str | None = None) -> int:
+    if what == "import":
+        return import_review(cfg, file)
     if what == "cards":
         from .ingest import review as _r
         return _r(cfg, block)
@@ -246,3 +250,43 @@ def claim(cfg: Config, card: str, block: str | None, owner: str | None, by: str)
         return 0
     print(f"✗ staging/ 里找不到卡 {card}")
     return 1
+
+
+def import_review(cfg: Config, file: str | None) -> int:
+    """把审核页导出的 review-decisions.json 放回 ontology/（默认取 ~/Downloads 里最新的）。
+    这一步之后 Agent 直接读文件拿裁决，「复制 Agent 指令」不再是必要步骤。"""
+    import time
+    if file:
+        cand = Path(file).expanduser()
+        if not cand.exists():
+            print(f"✗ 文件不存在: {cand}")
+            return 1
+    else:
+        files = sorted((Path.home() / "Downloads").glob("review-decisions*.json"),
+                       key=lambda p: p.stat().st_mtime)
+        if not files:
+            print("✗ Downloads 里没有 review-decisions*.json —— 先在审核页点「下载 decisions.json」")
+            return 1
+        cand = files[-1]
+    try:
+        data = json.loads(cand.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as e:
+        print(f"✗ {cand.name} 不是合法 JSON（{e}）——可能下载不完整，重下一次")
+        return 1
+    slots = data.get("decisions")
+    if not isinstance(slots, dict):
+        print(f"✗ {cand.name} 缺 decisions 字段——确认导出的是审核页的文件")
+        return 1
+    n = {"promote": 0, "skip": 0, "pending": 0}
+    for slot in slots.values():
+        for x in slot.values():
+            if isinstance(x, dict) and x.get("verdict") in n:
+                n[x["verdict"]] += 1
+    dst = cfg.ontology / "review-decisions.json"
+    dst.parent.mkdir(exist_ok=True)
+    dst.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+    ago = time.strftime("%H:%M", time.localtime(cand.stat().st_mtime))
+    print(f"✓ 已导入 {cand.name}（导出于 {ago}）→ {dst.relative_to(cfg.root)}")
+    print(f"  升实例 {n['promote']} · 跳过 {n['skip']} · 待定 {n['pending']}")
+    print("  下一步：让我按 decisions 建实例卡（升实例清单），跑 check → build")
+    return 0

@@ -80,35 +80,77 @@
   const W = 1000, H = 700;
   let sel = null, filter = '';
 
-  // ---- layout: coarse radial by block, then a few repulsion passes. ≤80 nodes only. ----
+  // ---- layout: radial seed, then live force simulation (no deps). Nodes are draggable while it runs. ----
   const blocks = [...new Set(N.map(n=>n.block))];
-  // ring radius scales with node count so few nodes fill the canvas and many stay readable
   const R = Math.min(W,H) * (N.length <= 6 ? 0.40 : N.length <= 20 ? 0.33 : 0.26);
-  const MINSEP = N.length <= 6 ? 170 : 95;      // repulsion range: wider when there's room
-  const LINK   = N.length <= 6 ? 260 : 140;     // spring rest length
+  const LINK   = N.length <= 6 ? 260 : 150;     // spring rest length
   N.forEach((n,i)=>{ const a = i/N.length*Math.PI*2 - Math.PI/2 + (n.block? blocks.indexOf(n.block)*0.3 : 0);
-    n.x = W/2 + Math.cos(a) * R + (Math.random()-0.5)*8; n.y = H/2 + Math.sin(a) * R + (Math.random()-0.5)*8; });
-  for (let k=0;k<160;k++){
-    for (let i=0;i<N.length;i++) for (let j=i+1;j<N.length;j++){
-      const a=N[i], b=N[j]; let dx=b.x-a.x, dy=b.y-a.y, d=Math.hypot(dx,dy)||1;
-      if (d<MINSEP){const f=(MINSEP-d)/d*0.5; a.x-=dx*f; a.y-=dy*f; b.x+=dx*f; b.y+=dy*f;}
+    n.x = W/2 + Math.cos(a) * R + (Math.random()-0.5)*8; n.y = H/2 + Math.sin(a) * R + (Math.random()-0.5)*8;
+    n.fx = null; n.fy = null; });               // fixed coords while dragging
+  let alpha = 1;                                 // cooling factor: sim stops when it fades out
+  function simTick(){
+    const k = 1800 * alpha;                                       // repulsion budget: strong early, fades out
+    const clamp = v => Math.max(-20, Math.min(20, v));
+    for (let i=0;i<N.length;i++) for (let j=i+1;j<N.length;j++){   // pairwise repulsion (1/d — pushes apart hard)
+      const a=N[i], b=N[j]; let dx=b.x-a.x, dy=b.y-a.y; let d2=dx*dx+dy*dy;
+      if (d2 < 1) { dx=(Math.random()-.5); dy=(Math.random()-.5); d2=1; }
+      const d=Math.sqrt(d2), f=Math.min(clamp(k/d), 20);
+      const fx=clamp(dx/d*f), fy=clamp(dy/d*f);
+      a.x-=fx; a.y-=fy; b.x+=fx; b.y+=fy;
     }
-    E.forEach(e=>{const a=byId[e.from], b=byId[e.to]; if(!a||!b)return; let dx=b.x-a.x, dy=b.y-a.y, d=Math.hypot(dx,dy)||1; const f=(d-LINK)/d*0.08; a.x+=dx*f; a.y+=dy*f; b.x-=dx*f; b.y-=dy*f;});
-    N.forEach(n=>{n.x=Math.max(110,Math.min(W-110,n.x)); n.y=Math.max(60,Math.min(H-60,n.y));});
+    E.forEach(e=>{ const a=byId[e.from], b=byId[e.to]; if(!a||!b)return;   // spring toward LINK
+      let dx=b.x-a.x, dy=b.y-a.y, d=Math.hypot(dx,dy)||1; const f=clamp((d-LINK)/d*0.25*alpha);
+      a.x+=dx*f; a.y+=dy*f; b.x-=dx*f; b.y-=dy*f; });
+    N.forEach(n=>{                                                            // gentle centering + soft bounds
+      n.x += clamp((W/2-n.x)*0.012*alpha); n.y += clamp((H/2-n.y)*0.012*alpha);
+      if (n.fx!==null){ n.x=n.fx; n.y=n.fy; }
+      n.x=Math.max(110,Math.min(W-110,n.x)); n.y=Math.max(60,Math.min(H-60,n.y));
+    });
+    alpha = Math.max(0.02, alpha*0.99);
   }
+  // element caches: the sim only moves transforms/paths, structure rebuilds stay in render()
+  const nodeEls = {}, edgeEls = [];
+  let simRAF = null;
+  function syncPositions(){
+    for (const id in nodeEls) nodeEls[id].setAttribute('transform',`translate(${byId[id].x},${byId[id].y})`);
+    edgeEls.forEach(ee=>{ ee.el.setAttribute('d', ee.d()); if(ee.label){ ee.label.setAttribute('x',ee.mx()); ee.label.setAttribute('y',ee.my()); } });
+  }
+  function simLoop(){
+    simTick(); syncPositions();
+    if (alpha > 0.05 || dragNode) simRAF = requestAnimationFrame(simLoop);
+    else simRAF = null;
+  }
+  function wake(){ if(!simRAF) simRAF = requestAnimationFrame(simLoop); }
+
   // ---- pan/zoom on the group ----
   let vb={x:0,y:0,w:W,h:H};
   function setVB(){svg.setAttribute('viewBox',`${vb.x} ${vb.y} ${vb.w} ${vb.h}`)}
   svg.addEventListener('wheel',ev=>{ev.preventDefault(); const r=svg.getBoundingClientRect(); const mx=vb.x+ev.clientX/r.width*vb.w, my=vb.y+ev.clientY/r.height*vb.h; const s=ev.deltaY>0?1.12:0.89; vb={x:mx-(mx-vb.x)*s, y:my-(my-vb.y)*s, w:vb.w*s, h:vb.h*s}; setVB();},{passive:false});
   let drag=null;
-  svg.addEventListener('mousedown',ev=>{if(ev.target.closest('.node'))return; drag={x:ev.clientX,y:ev.clientY,vb:{...vb}}});
-  window.addEventListener('mousemove',ev=>{if(!drag)return; const r=svg.getBoundingClientRect(); vb.x=drag.vb.x-(ev.clientX-drag.x)/r.width*vb.w; vb.y=drag.vb.y-(ev.clientY-drag.y)/r.height*vb.h; setVB();});
-  window.addEventListener('mouseup',()=>drag=null);
+  svg.addEventListener('mousedown',ev=>{
+    const ng = ev.target.closest('.node');
+    if (ng){ const n = byId[ng.dataset.id]; if(!n) return;
+      dragNode = {n, moved:0, sx:ev.clientX, sy:ev.clientY};
+      const r = svg.getBoundingClientRect();
+      const r0 = svg.getBoundingClientRect();
+      dragNode.off = {x:n.x - (vb.x+ev.clientX/r0.width*vb.w), y:n.y - (vb.y+ev.clientY/r0.height*vb.h)};
+      alpha = Math.max(alpha, 0.45); wake(); return; }
+    drag={x:ev.clientX,y:ev.clientY,vb:{...vb}}});
+  window.addEventListener('mousemove',ev=>{
+    if (dragNode){ const r = svg.getBoundingClientRect();
+      dragNode.moved = Math.max(dragNode.moved, Math.abs(ev.clientX-dragNode.sx)+Math.abs(ev.clientY-dragNode.sy));
+      dragNode.n.fx = dragNode.n.x = vb.x + ev.clientX/r.width*vb.w + dragNode.off.x;
+      dragNode.n.fy = dragNode.n.y = vb.y + ev.clientY/r.height*vb.h + dragNode.off.y;
+      alpha = Math.max(alpha, 0.35); wake(); return; }
+    if(!drag)return; const r = svg.getBoundingClientRect(); vb.x=drag.vb.x-(ev.clientX-drag.x)/r.width*vb.w; vb.y=drag.vb.y-(ev.clientY-drag.y)/r.height*vb.h; setVB();});
+  window.addEventListener('mouseup',()=>{ if(dragNode){ if(dragNode.moved>4) suppressClick=true; dragNode.n.fx=dragNode.n.fy=null; setTimeout(()=>suppressClick=false,0); dragNode=null; } drag=null; });
+  let dragNode = null, suppressClick = false;
 
   // ---- render ----
   function esc(s){return String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
   function render(){
-    g.innerHTML='';
+    g.innerHTML=''; for(const k in nodeEls) delete nodeEls[k]; edgeEls.length = 0;
+    const bendFactor = N.length<=6?0.22:0.12;
     const show = n => !filter || n.block===filter;
     const deg = {}; E.forEach(e=>{deg[e.from]=(deg[e.from]||0)+1; deg[e.to]=(deg[e.to]||0)+1});
     const nbrs = sel ? new Set([sel, ...E.filter(e=>e.from===sel||e.to===sel).flatMap(e=>[e.from,e.to])]) : null;
@@ -120,7 +162,7 @@
       const a=src, b=dst; if(!a||!b||!show(a)||!show(b)||!show(byId[e.from])||!show(byId[e.to])) return;
       const hl = sel && (e.from===sel||e.to===sel);
       const p=document.createElementNS('http://www.w3.org/2000/svg','path');
-      const dx=b.x-a.x, dy=b.y-a.y, d=Math.hypot(dx,dy)||1, bend=N.length<=6?0.22:0.12, mx=(a.x+b.x)/2-dy*bend, my=(a.y+b.y)/2+dx*bend;
+      const dx=b.x-a.x, dy=b.y-a.y, d=Math.hypot(dx,dy)||1, mx=(a.x+b.x)/2-dy*bendFactor, my=(a.y+b.y)/2+dx*bendFactor;
       p.setAttribute('d',`M${a.x},${a.y} Q${mx},${my} ${b.x-dx/d*44},${b.y-dy/d*24}`);
       p.setAttribute('class','edge'+(hl?' hl':nbrs&&!hl?' dim':'')+(e.reviewed?'':' unrev'));
       g.appendChild(p);
@@ -128,18 +170,23 @@
       t.setAttribute('x',mx); t.setAttribute('y',my-6); t.setAttribute('text-anchor','middle');
       t.setAttribute('class','elabel'+(e.reviewed?'':' unrev')); t.textContent=e.rel+(e.reviewed?'':' ⏳');
       g.appendChild(t);
+      edgeEls.push({el:p, label:t,
+        d:()=>{const ddx=b.x-a.x, ddy=b.y-a.y, dd=Math.hypot(ddx,ddy)||1; return `M${a.x},${a.y} Q${(a.x+b.x)/2-ddy*bendFactor},${(a.y+b.y)/2+ddx*bendFactor} ${b.x-ddx/dd*44},${b.y-ddy/dd*24}`},
+        mx:()=>(a.x+b.x)/2-ddy*bendFactor, my:()=>(a.y+b.y)/2+ddx*bendFactor});
     });
     N.forEach(n=>{
       if(!show(n)) return;
       const gr=document.createElementNS('http://www.w3.org/2000/svg','g');
       gr.setAttribute('class','node'+(n.id===sel?' sel':'')+(nbrs&&!nbrs.has(n.id)?' dim':'')+(hasUnreviewed(n)?' pending':''));
       gr.setAttribute('transform',`translate(${n.x},${n.y})`);
+      gr.dataset.id = n.id; nodeEls[n.id] = gr;
       const sub=`${n.type} · ${n.id} · ${deg[n.id]||0}`;
       const w=Math.max(84, n.name.length*13+20, sub.replace(/[^\x00-\xff]/g,'xx').length*6.4+20);   // box must fit the subtitle too
       gr.innerHTML=`<rect x="${-w/2}" y="-22" width="${w}" height="44" rx="2"/><text x="0" y="-4" text-anchor="middle" font-weight="600">${esc(n.name)}</text><text class="t" x="0" y="13" text-anchor="middle">${esc(sub)}</text>`;
-      gr.onclick=()=>{sel=n.id; render(); panel();};
+      gr.onclick=()=>{ if(suppressClick) return; sel=n.id; render(); panel(); };
       g.appendChild(gr);
     });
+    wake();
     const unrev=E.filter(e=>!e.reviewed).length;
     document.getElementById('stat').innerHTML=`<b>${N.length}</b> 节点 · <b>${E.length}</b> 边 · <b style="color:${unrev?'var(--amber)':'var(--green)'}">${unrev}</b> 待审边` + (UNCLAIMED.length?` · <b style="color:var(--amber)">${UNCLAIMED.length}</b> 待认领`:'') + (N.length>80?' · <span style="color:var(--red)">超过 80 节点，建议按块过滤</span>':'');
   }

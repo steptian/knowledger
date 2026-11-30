@@ -84,13 +84,14 @@ kbd{border:1px solid var(--line2);border-bottom-width:2px;border-radius:5px;padd
     <button id="modebtn" onclick="setMode(mode==='focus'?'batch':'focus')"></button>
     <span id="fbtns">
       <span id="filters"></span>
+      <button id="passall" title="把当前未裁的全部记为「升实例」（已裁的不动）">全部升实例</button>
       <button id="dl">下载 decisions.json</button>
       <button id="cp">复制 Agent 指令</button>
     </span>
   </div>
   <div id="body"><div id="end">没有候选条目</div></div>
   <div id="keys">
-    <kbd>1</kbd>升实例 · <kbd>0</kbd>跳过 · <kbd>?</kbd>待定 · <kbd>j/k</kbd>或<kbd>左右</kbd>上下条 · <kbd>u</kbd>撤销 · <kbd>[</kbd><kbd>]</kbd>换卡 · <kbd>f</kbd>切换过滤
+    <kbd>1</kbd>升实例 · <kbd>0</kbd>跳过 · <kbd>?</kbd>待定 · <kbd>A</kbd>全部升实例 · <kbd>j/k</kbd>或<kbd>左右</kbd>上下条 · <kbd>u</kbd>撤销 · <kbd>[</kbd><kbd>]</kbd>换卡 · <kbd>f</kbd>切换过滤
   </div>
 </div>
 <script>
@@ -228,6 +229,15 @@ function copyAgent(){
     ps.map(q=>`- ${q.card} #${q.n} 〔${q.mark==="•"?"事实":"章节"}〕${q.text}`).join("\n");
   navigator.clipboard.writeText(txt); this.textContent="已复制 ✓"; setTimeout(()=>this.textContent="复制 Agent 指令",1500);
 }
+function passAll(){
+  const open = filtered().filter(q=>!verdict(q.card,q.n));
+  if(!open.length){ alert("当前过滤下没有未裁条目"); return; }
+  if(!confirm(`把 ${open.length} 条未裁候选全部记为「升实例」？（已裁的不动；可用 u 逐条撤销）`)) return;
+  const now = new Date().toISOString();
+  for(const q of open) (local[q.card]=local[q.card]||{})[q.n] = {verdict:"promote", text:q.text||"", reason:"", by:"step@page", at:now};
+  localStorage.setItem(LS, JSON.stringify(local)); render();
+}
+document.getElementById("passall").onclick=passAll;
 document.getElementById("dl").onclick=download;
 document.getElementById("cp").onclick=copyAgent;
 function setFilter(k){ filter=k; cur=0; render(); }
@@ -237,6 +247,7 @@ document.addEventListener("keydown",e=>{
   if(e.key==="1") decide(q.card,q.n,"promote",q.text);
   else if(e.key==="0") decide(q.card,q.n,"skip",q.text);
   else if(e.key==="?") decide(q.card,q.n,"pending",q.text);
+  else if(e.key==="a"||e.key==="A"){ passAll(); }
   else if(e.key==="u"){ decide(q.card,q.n,null); }
   else if(e.key==="j"||e.key==="ArrowRight"){move(1);e.preventDefault();}
   else if(e.key==="k"||e.key==="ArrowLeft"){move(-1);e.preventDefault();}

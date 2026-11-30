@@ -271,3 +271,23 @@ def test_claim_moves_staging_card_to_block(kb: Path):
     onto = json.loads((kb / "build" / "ontology.json").read_text())
     assert cid in {e["id"] for e in onto["entities"]}
     assert run("claim", cid, "--by", "李四", cwd=kb).returncode == 1
+
+
+def test_versions_field_filters_recall_but_never_hides_unversioned(kb: Path, tmp_path: Path):
+    """会议决议：内容带版本。标了 versions 的卡按版本过滤；没标的卡照常回——没标 ≠ 不适用，不能误杀。"""
+    ex = next((kb / "blocks").rglob("EXAMPLE-001.md"))
+    v1 = ex.read_text().replace("id: EXAMPLE-001", "id: EXAMPLE-2024").replace("name: 示例功能", "name: 示例功能2024")
+    (ex.parent / "EXAMPLE-2024.md").write_text(
+        v1.replace("valid_from: 2026-01-01", "valid_from: 2026-01-01\nversions:\n  - \"2024\"\n  - \"2026\""), encoding="utf-8")
+    run("build", cwd=kb)
+    onto = json.loads((kb / "build" / "ontology.json").read_text())
+    by_id = {e["id"]: e for e in onto["entities"]}
+    assert by_id["EXAMPLE-2024"]["versions"] == ["2024", "2026"]
+    assert "versions" not in by_id["EXAMPLE-001"]   # 老卡不带这个 key，产物不污染
+    # recall 带 version：标了且含 → 回；标了但不含 → 滤掉；没标 → 照常回
+    from knowledger import compile as C
+    r = C.recall(onto, "示例功能", limit=20, version="2024")
+    assert {h["id"] for h in r["hits"]} == {"EXAMPLE-001", "EXAMPLE-2024"} and r["version"] == "2024"
+    r = C.recall(onto, "示例功能", limit=20, version="2020")
+    assert {h["id"] for h in r["hits"]} == {"EXAMPLE-001"}   # 2024 卡被滤，无版本卡不被误杀
+    assert run("check", cwd=kb).returncode == 0

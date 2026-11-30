@@ -62,17 +62,18 @@ def knowledger_status() -> str:
 
 
 @mcp.tool()
-def knowledger_recall(query: str, limit: int = 8) -> str:
+def knowledger_recall(query: str, limit: int = 8, version: str | None = None) -> str:
     """按查询召回相关实例（含候选条目和一跳邻居）。返回的是材料，不是规则。
 
     Args:
         query: 自然语言问题或关键词；别名会自动归一到标准术语。
         limit: 最多返回几条，默认 8。
+        version: 可选，产品版本如 "2024"。只滤「标了 versions 且不含该版」的卡；没标版本的卡照常回。
     """
     c = cfg()
     p = c.build / "ontology.json"
     onto = C._read_json(p, c.root) if p.exists() else C.extract(c)
-    return json.dumps(C.recall(onto, query, limit), ensure_ascii=False)
+    return json.dumps(C.recall(onto, query, limit, version), ensure_ascii=False)
 
 
 @mcp.tool()

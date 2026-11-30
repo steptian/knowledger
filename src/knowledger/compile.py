@@ -42,6 +42,11 @@ def terms(s: str) -> set[str]:
 
 
 # ---------- extract ----------
+def _opt(key: str, val) -> dict:
+    """有值才带进产物（老卡没标 versions 就不写这个 key，不污染老产物）。"""
+    return {key: val} if val else {}
+
+
 def extract(cfg: Config) -> dict:
     grow, aliases = load_glossary(cfg)
     entities, edges = [], []
@@ -53,6 +58,7 @@ def extract(cfg: Config) -> dict:
         entities.append({
             "id": f.get("id"), "type": f.get("type"), "name": f.get("name"), "owner": f.get("owner"),
             "block": f.get("block"), "status": f.get("status"), "sources": f.get("sources", []),
+            **_opt("versions", [str(v) for v in f["versions"]] if f.get("versions") else None),
             "evidence": {"file": str(p.relative_to(cfg.root)), "symbol": f"{f.get('type')}:{f.get('id')}",
                          "src": src_rel,
                          "src_sha": hashlib.sha256(src_path.read_bytes()).hexdigest()[:12] if src_path else None},
@@ -137,7 +143,8 @@ def check(onto: dict, cfg: Config, fresh: dict | None = None) -> list[str]:
 
 
 # ---------- recall ----------
-def recall(onto: dict, query: str, limit: int = 8) -> dict:
+def recall(onto: dict, query: str, limit: int = 8, version: str | None = None) -> dict:
+    """version 给了就只回「标了且含该版本」的卡；没标 versions 的卡照常回（没标 ≠ 不适用）。"""
     q = query
     for alias in sorted(onto["rewrite"], key=len, reverse=True):
         if alias in q:
@@ -146,6 +153,8 @@ def recall(onto: dict, query: str, limit: int = 8) -> dict:
     scored = []
     for e in onto["entities"]:
         if e["status"] in ("deprecated", "已废弃"):
+            continue
+        if version and e.get("versions") and version not in e["versions"]:
             continue
         blob = " ".join([e["name"] or "", e["type"] or "", " ".join(e["glossary_hits"]),
                          " ".join(c["title"] for c in e["candidates"])])
@@ -157,10 +166,11 @@ def recall(onto: dict, query: str, limit: int = 8) -> dict:
     ids = {e["id"] for e in hits}
     nbrs = [ed for ed in onto["edges"] if ed["from"] in ids or ed["other"] in ids]
     return {
-        "query": query, "rewritten": q if q != query else None,
+        "query": query, "rewritten": q if q != query else None, **_opt("version", version),
         "note": "以下是材料（advisory），不是硬规则；用不用怎么用交给模型判断。",
         "hits": [{"id": e["id"], "type": e["type"], "name": e["name"], "owner": e["owner"], "block": e["block"],
-                  "src": e["evidence"]["src"], "candidates": [c["title"] for c in e["candidates"][:12]]} for e in hits],
+                  "src": e["evidence"]["src"], "candidates": [c["title"] for c in e["candidates"][:12]],
+                  **_opt("versions", e.get("versions"))} for e in hits],
         "edges": nbrs,
     }
 

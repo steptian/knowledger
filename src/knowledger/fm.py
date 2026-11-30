@@ -35,6 +35,9 @@ def parse(text: str) -> tuple[dict, str]:
                 fm[k] = _scalar(v)
                 cur = None
         elif cur and stripped.startswith("- "):
+            if ":" not in stripped[2:]:   # 纯标量项（含带引号）：不是 dict，别把 `- "2024"` 吞成 {}
+                fm[cur].append(_scalar(stripped[2:]))
+                continue
             item: dict = {}
             for part in stripped[2:].split(","):
                 if ":" in part:

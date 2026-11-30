@@ -44,9 +44,36 @@ button:hover{background:var(--surface2);color:var(--fg);border-color:var(--line2
 .pending{color:var(--amber);background:var(--amber-bg)}
 #verdict a{color:var(--fg3)}
 #verdict a:hover{color:var(--fg)}
-#keys{padding:10px 24px;border-top:1px solid var(--line);color:var(--fg3);font-size:12px}
+#keys{padding:10px 24px;border-top:1px solid var(--line);color:var(--fg2);font-size:12px}
 kbd{border:1px solid var(--line2);border-bottom-width:2px;border-radius:5px;padding:1px 6px;font-family:ui-monospace,Menlo,monospace;font-size:11px;background:var(--surface2);color:var(--fg2)}
 #end{text-align:center;color:var(--fg3);padding:64px 0}
+#crumb{font-size:12px;color:var(--fg3);margin-bottom:12px;font-family:ui-monospace,Menlo,monospace}
+#rulehit{margin:14px 0 0;padding:10px 14px;border:1px solid var(--amber);background:var(--amber-bg);border-radius:8px;font-size:13px;color:var(--amber)}
+#rulehit b{color:var(--amber);margin-right:6px}
+#rulehit .rt{color:var(--fg2);font-weight:400}
+#rulehit + #rulehit{margin-top:6px}
+#dup{margin-top:10px;font-size:12px;color:var(--fg3)}
+#dup.ok{color:var(--green)}
+#near{margin-top:16px;display:flex;gap:6px;flex-wrap:wrap}
+#near .ni{font-size:12px;color:var(--fg3);background:var(--surface2);border-radius:5px;padding:3px 9px;cursor:pointer;max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#near .ni.cur{color:var(--fg);box-shadow:inset 0 0 0 1px var(--amber)}
+#near .ni.promote{color:var(--green)}#near .ni.skip{color:var(--fg3);text-decoration:line-through}#near .ni.pending{color:var(--amber)}
+.bwrap{max-width:980px}
+.bcard{margin-bottom:24px}
+.bhead{font-size:14px;font-weight:600;color:var(--fg);padding:8px 4px;border-bottom:1px solid var(--line)}
+.bmeta{font-size:12px;color:var(--fg3);font-weight:400;margin-left:8px}
+.brow{display:flex;align-items:center;gap:10px;padding:7px 12px;border-radius:6px;cursor:pointer;color:var(--fg2);font-size:13.5px}
+.brow:hover{background:var(--surface2)}
+.brow.on{background:var(--surface2);color:var(--fg);box-shadow:inset 2px 0 0 var(--amber)}
+.bdot{width:8px;height:8px;border-radius:50%;flex:none}
+.bdot.none{background:var(--fg3)}.bdot.promote{background:var(--green)}.bdot.skip{background:var(--surface2);border:1px solid var(--fg3)}.bdot.pending{background:var(--amber)}
+.bmark{flex:none;width:26px;font-size:11px;color:var(--fg3)}
+.btext{flex:1;word-break:break-all}
+.bsig{flex:none;display:flex;gap:4px}
+.sig{font-size:11px;padding:1px 6px;border-radius:4px;font-weight:600}
+.sig.rule{color:var(--amber);background:var(--amber-bg)}
+.sig.dup{color:var(--blue);background:var(--blue-bg)}
+.bhint{color:var(--fg3);font-size:12px;padding:16px 4px}
 </style>
 </head>
 <body>
@@ -54,6 +81,7 @@ kbd{border:1px solid var(--line2);border-bottom-width:2px;border-radius:5px;padd
 <div id="main">
   <div id="top">
     <span id="prog"></span>
+    <button id="modebtn" onclick="setMode(mode==='focus'?'batch':'focus')"></button>
     <span id="fbtns">
       <span id="filters"></span>
       <button id="dl">下载 decisions.json</button>
@@ -62,7 +90,7 @@ kbd{border:1px solid var(--line2);border-bottom-width:2px;border-radius:5px;padd
   </div>
   <div id="body"><div id="end">没有候选条目</div></div>
   <div id="keys">
-    <kbd>1</kbd>升实例 · <kbd>0</kbd>跳过 · <kbd>?</kbd>待定 · <kbd>j/k</kbd>或<kbd>←→</kbd>上下条 · <kbd>u</kbd>撤销 · <kbd>[</kbd><kbd>]</kbd>换卡 · <kbd>f</kbd>切换过滤
+    <kbd>1</kbd>升实例 · <kbd>0</kbd>跳过 · <kbd>?</kbd>待定 · <kbd>j/k</kbd>或<kbd>左右</kbd>上下条 · <kbd>u</kbd>撤销 · <kbd>[</kbd><kbd>]</kbd>换卡 · <kbd>f</kbd>切换过滤
   </div>
 </div>
 <script>
@@ -71,9 +99,9 @@ const LS = "knowledger-review";
 // 本地未落盘的裁决（页面刷新不丢）；文件里的 decisions 是基线，localStorage 优先
 const local = JSON.parse(localStorage.getItem(LS) || "{}");
 let curQ = null;   // 当前条目（render 时赋值）；撤销链接走全局函数，避免 javascript:URI 引用局部作用域
-function decide(card, n, v, text){
+function decide(card, n, v, text, reason){
   if(v===null){ if(local[card]) delete local[card][n]; }
-  else { (local[card]=local[card]||{})[n]={verdict:v, text:text||"", by:"step@page", at:new Date().toISOString()}; }
+  else { (local[card]=local[card]||{})[n]={verdict:v, text:text||"", reason:reason||"", by:"step@page", at:new Date().toISOString()}; }
   clean(); localStorage.setItem(LS, JSON.stringify(local)); render(); }
 function undoCur(){ if(curQ) decide(curQ.card, curQ.n, null); }
 function clean(){ for(const c in local){ if(!local[c]||!Object.keys(local[c]).length) delete local[c]; } }
@@ -85,7 +113,7 @@ const Q = [];
 for(const c of DATA.cards) for(const x of c.candidates) Q.push({card:c.id, cardName:c.name, block:c.block, status:c.status, ...x});
 const rank = q => (verdict(q.card,q.n)?1:0)*10 + (q.mark==="•"?0:1);
 Q.sort((a,b)=>rank(a)-rank(b)|| a.card.localeCompare(b.card) || a.n-b.n);
-let cur = 0, filter = "open";   // all | open | promote | skip | pending
+let cur = 0, filter = "open", mode = "focus";   // filter: all|open|promote|skip|pending · mode: focus|batch
 const FILTERS = [["open","未裁"],["promote","已升"],["skip","已跳"],["pending","待定"],["all","全部"]];
 
 function filtered(){ return filter==="all" ? Q : Q.filter(q=>filter==="open" ? !verdict(q.card,q.n) : verdict(q.card,q.n)===filter); }
@@ -97,8 +125,9 @@ function render(){
   const fq = filtered();
   curQ = fq[Math.min(cur, fq.length-1)] || null;
   document.getElementById("prog").innerHTML =
-    `<b>${s.done}/${s.total}</b> 已裁（升 <b style="color:var(--green)">${s.promote}</b> · 跳 <span style="color:var(--mut)">${s.skip}</span>）` +
+    `<b>${s.done}/${s.total}</b> 已裁（升 <b style="color:var(--green)">${s.promote}</b> · 跳 <span style="color:var(--fg3)">${s.skip}</span>）` +
     ` · • ${DATA.meta.dot} · § ${DATA.meta.sec}`;
+  document.getElementById("modebtn").textContent = mode==="focus" ? "→ 批量扫" : "→ 专注审";
   document.getElementById("filters").innerHTML = FILTERS.map(([k,label])=>{
     const n = k==="all" ? Q.length : (k==="open" ? Q.filter(q=>!verdict(q.card,q.n)).length : Q.filter(q=>verdict(q.card,q.n)===k).length);
     return `<button data-f="${k}" style="font-weight:${filter===k?"700":"400"}">${label} ${n}</button>`;
@@ -110,20 +139,76 @@ function render(){
     return `<div class="c ${curQ&&curQ.card===c.id?"on":""}" data-id="${esc(c.id)}">${esc(c.name)}<span class="p ${d===t?"done":""}">${d}/${t}</span></div>`;
   }).join("");
   document.querySelectorAll("#cards .c").forEach(el=>el.onclick=()=>jumpCard(el.dataset.id));
+  if(mode==="batch"){ renderBatch(fq, s); return; }
+  renderFocus(fq, s);
+}
+function renderBatch(fq, s){
+  const b = document.getElementById("body");
+  if(!fq.length){ b.innerHTML = `<div id="end">没有候选条目</div>`; return; }
+  // 检查单：按卡分组纵铺，每行 = 状态点 + 徽标 + 文本 + 信号点；当前行高亮
+  const byCard = {};
+  for(const q of fq){ (byCard[q.card]=byCard[q.card]||{name:q.cardName,block:q.block,rows:[]}).rows.push(q); }
+  let h = "";
+  for(const cid in byCard){
+    const g = byCard[cid];
+    h += `<div class="bcard"><div class="bhead">${esc(g.name)} <span class="bmeta">${esc(g.block)} · ${g.rows.length} 条</span></div>`;
+    for(const q of g.rows){
+      const v = verdict(q.card,q.n);
+      const on = curQ && curQ.card===q.card && curQ.n===q.n;
+      h += `<div class="brow ${on?"on":""}" data-c="${esc(q.card)}" data-n="${q.n}">
+        <span class="bdot ${v||"none"}"></span>
+        <span class="bmark">${q.mark==="•"?"事":q.mark==="§"?"章":"API"}</span>
+        <span class="btext">${esc(q.text.slice(0,72))}${q.text.length>72?"…":""}</span>
+        <span class="bsig">${(q.rule_hits||[]).length?'<span class="sig rule" title="硬规则命中">规</span>':""}${q.dup_of?'<span class="sig dup" title="同文重复">重</span>':""}</span>
+      </div>`;
+    }
+    h += `</div>`;
+  }
+  b.innerHTML = `<div class="bwrap">${h}</div><div class="bhint">Enter 进专注视图 · 1/0/? 直接裁决当前行 · j/k 移动</div>`;
+  document.querySelectorAll(".brow").forEach(el=>el.onclick=()=>{
+    const i = filtered().findIndex(q=>q.card===el.dataset.c && q.n===+el.dataset.n);
+    if(i>=0){ cur=i; render(); } });
+}
+function renderFocus(fq, s){
   const q = curQ;
   const b = document.getElementById("body");
   if(!q){ b.innerHTML = `<div id="end">${s.done===s.total&&s.total?"全部裁决完成 ✓ 下一步：下载 decisions.json 放回 ontology/ ，然后让 Agent 处理升实例清单":"没有候选条目"}</div>`; return; }
   const v = verdict(q.card,q.n);
   const stale = v && (local[q.card]&&local[q.card][q.n]&&local[q.card][q.n].text ? local[q.card][q.n].text!==q.text : ((DATA.decisions[q.card]||{})[q.n]||{}).text ? ((DATA.decisions[q.card]||{})[q.n].text!==q.text) : false);
+  // 参照 1：父章节面包屑（这条属于哪个章节）
+  const crumb = q.section ? `<div id="crumb">${esc(q.section)}</div>` : "";
+  // 参照 2：硬规则命中（医疗判读安全网，命中才显示）
+  const rh = (q.rule_hits||[]).length ? `<div id="rulehit">⚠ 涉及硬规则 ${q.rule_hits.map(r=>`<b>${esc(r.name)}</b> <span class="rt">${esc(r.text)}</span>`).join("")}</div>` : "";
+  // 参照 3：查重（同文本已在其他位置）
+  const dup = q.dup_of ? `<div id="dup">⧉ 同文 ${q.dup_of.length} 处：${q.dup_of.map(esc).join("、")}</div>` : `<div id="dup" class="ok">✓ 库内无同文</div>`;
+  // 参照 4：同卡相邻候选（批量判断的「邻居」）
+  const card = DATA.cards.find(c=>c.id===q.card);
+  const qi = card.candidates.findIndex(x=>x.n===q.n);
+  const near = card.candidates.slice(Math.max(0,qi-2), qi+3).map(x=>{
+    const vv = verdict(q.card,x.n);
+    return `<span class="ni ${x.n===q.n?"cur":""} ${vv||"none"}" onclick="jumpTo('${q.card}',${x.n})">#${x.n} ${esc(x.text.slice(0,16))}${x.text.length>16?"…":""}</span>`;
+  }).join("");
+  const reason = v ? (DEC_REASON(q.card,q.n) ? `<span style="color:var(--fg3);font-size:12px">${esc(DEC_REASON(q.card,q.n))}</span>` : "") : "";
   b.innerHTML = `
-    <div class="stage"><div><span class="k ${q.mark==="•"?"fact":q.mark==="§"?"sec":"api"}">${q.mark==="•"?"事实":q.mark==="§"?"章节":"API"}</span>
-    <span style="color:var(--mut);font-size:13px">${esc(q.cardName)} · ${esc(q.block)} 块 · 卡 ${esc(q.status)}</span>
-    <span style="float:right;color:var(--mut);font-size:12px">${fq.indexOf(q)+1} / ${fq.length}</span></div>
-    <div id="text">${esc(q.text)}</div>
-    <div id="meta">卡 ${esc(q.card)} · 候选 #${q.n} · 正文第 ${q.line} 行${stale?` · <span style="color:var(--red)">⚠ 候选文本已变，旧裁决可能失配，请重裁</span>`:""}</div>
+    <div class="stage">${crumb}<div><span class="k ${q.mark==="•"?"fact":q.mark==="§"?"sec":"api"}">${q.mark==="•"?"事实":q.mark==="§"?"章节":"API"}</span>
+    <span style="color:var(--fg3);font-size:13px">${esc(q.cardName)} · ${esc(q.block)} 块 · 卡 ${esc(q.status)}</span>
+    <span style="float:right;color:var(--fg3);font-size:12px">${fq.indexOf(q)+1} / ${fq.length}</span></div>
+    <div id="text">${esc(q.text)}</div>${rh}${dup}
+    <div id="meta">卡 ${esc(q.card)} · 候选 #${q.n} · 正文第 ${q.line} 行${stale?` · <span class="warn">⚠ 候选文本已变，旧裁决可能失配，请重裁</span>`:""}</div>
     <div id="ctx">${esc((q.ctx||[]).join("\n")).replace(esc(q.text), `<span class="hl">${esc(q.text)}</span>`)}</div>
-    <div id="verdict">${v?`<span class="v ${v}">${{promote:"升实例",skip:"跳过",pending:"待定"}[v]}</span>${DEC_REASON(q.card,q.n)?`<span style="color:var(--mut);font-size:12px">${esc(DEC_REASON(q.card,q.n))}</span>`:""} <a href="javascript:undoCur()" style="color:var(--mut)">撤销</a>`:`<span style="color:var(--mut)">按 <kbd>1</kbd> 升实例 / <kbd>0</kbd> 跳过 / <kbd>?</kbd> 待定</span>`}</div></div>`;
+    <div id="near">${near}</div>
+    <div id="verdict">${v?`<span class="v ${v}">${{promote:"升实例",skip:"跳过",pending:"待定"}[v]}</span>${reason} <a href="javascript:undoCur()" style="color:var(--fg3)">撤销</a> <a href="javascript:noteCur()" style="color:var(--fg3)">备注</a>`:`<span style="color:var(--fg3)">按 <kbd>1</kbd> 升实例 / <kbd>0</kbd> 跳过 / <kbd>?</kbd> 待定 / <kbd>b</kbd> 备注</span>`}</div></div>`;
 }
+function jumpTo(card, n){ const i = filtered().findIndex(q=>q.card===card && q.n===n); if(i>=0){ cur=i; render(); } }
+function noteCur(){
+  const q = curQ; if(!q) return;
+  const r = prompt("备注（写入 decisions 的 reason，可空）：", DEC_REASON(q.card,q.n));
+  if(r === null) return;
+  const v = verdict(q.card,q.n) || "pending";
+  (local[q.card]=local[q.card]||{})[q.n] = {verdict:v, text:q.text||"", reason:r||"", by:"step@page", at:new Date().toISOString()};
+  localStorage.setItem(LS, JSON.stringify(local)); render();
+}
+function setMode(m){ mode=m; cur=0; render(); }
 function esc(s){return (s||"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;")}
 function move(d){ const f=filtered(); cur=Math.max(0,Math.min(f.length-1,cur+d)); render(); }
 function jumpCard(id){ const i=filtered().findIndex(q=>q.card===id); if(i>=0){cur=i;render();} }
@@ -156,6 +241,9 @@ document.addEventListener("keydown",e=>{
   else if(e.key==="j"||e.key==="ArrowRight"){move(1);e.preventDefault();}
   else if(e.key==="k"||e.key==="ArrowLeft"){move(-1);e.preventDefault();}
   else if(e.key==="f"){ const i=FILTERS.findIndex(([k])=>k===filter); setFilter(FILTERS[(i+1)%FILTERS.length][0]); }
+  else if(e.key==="b"){ noteCur(); }
+  else if(e.key==="v"){ setMode(mode==="focus"?"batch":"focus"); }
+  else if(e.key==="Enter"&&mode==="batch"&&curQ){ setMode("focus"); }
   else if(e.key==="["){ const i=DATA.cards.findIndex(c=>c.id===q.card); jumpCard(DATA.cards[Math.max(0,i-1)].id); }
   else if(e.key==="]"){ const i=DATA.cards.findIndex(c=>c.id===q.card); jumpCard(DATA.cards[Math.min(DATA.cards.length-1,i+1)].id); }
 });

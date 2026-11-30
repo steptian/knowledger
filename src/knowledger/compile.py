@@ -339,9 +339,48 @@ def _candidates_with_ctx(body: list[str]) -> list[dict]:
     return cands
 
 
+def _annotate_sections_full(body_lines: list[str], cands: list[dict]) -> None:
+    for x in cands:
+        i = x["line"] - 1
+        chain = []
+        for j in range(i, -1, -1):
+            if body_lines[j].startswith("## ") and not body_lines[j].startswith("## 候选条目"):
+                chain.append(body_lines[j][3:].strip())
+        x["section"] = " > ".join(reversed(chain[:2])) or "（无章节）"
+
+
+def _annotate_dups(cards: list[dict]) -> None:
+    """查重信号：同文本（归一化后）出现在其他卡/其他序号 → dup_of。同卡内重复也算。"""
+    seen: dict[str, list[str]] = {}
+    for c in cards:
+        for x in c["candidates"]:
+            key = re.sub(r"\s+", "", x["text"].lower())
+            seen.setdefault(key, []).append(f"{c['id']}#{x['n']}")
+    for c in cards:
+        for x in c["candidates"]:
+            key = re.sub(r"\s+", "", x["text"].lower())
+            others = [s for s in seen.get(key, []) if s != f"{c['id']}#{x['n']}"]
+            if others:
+                x["dup_of"] = others[:4]
+
+
+def _load_playbooks(cfg: Config) -> list[dict]:
+    """service 块的 Playbook 卡 = 业务硬规则。返回 [{id,name,text,terms}]，页面端做候选文本的词重叠匹配。"""
+    out = []
+    for _, f, body in iter_cards(cfg, include_staging=True):
+        if f.get("type") != "Playbook":
+            continue
+        m = re.search(r"## 定义\s*\n(.*?)(?=\n## |\Z)", body, re.S)
+        text = (m.group(1) if m else body)[:300].strip()
+        out.append({"id": f.get("id"), "name": f.get("name"), "text": text[:200],
+                    "_terms": terms(f.get("name") or "") | terms(text)})
+    return out
+
+
 def review_data(cfg: Config) -> dict:
-    """候选审核页的数据：每张卡的候选条目 + 源文上下文 + 已有裁决。
-    裁决持久层是 ontology/review-decisions.json（cards 重跑不碰它）；页面只生成和展示，落地走下载文件。"""
+    """候选审核页的数据：候选 + 源文上下文 + 父章节 + 查重 + 规则命中 + 已有裁决。
+    裁决持久层是 ontology/review-decisions.json（cards 重跑不碰它）；页面只生成和展示，落地走下载文件。
+    参照分层依据设计思考稿：①这条是什么（section）②要不要进库（dup + rule_hits）③判得一致吗（页面侧进度）。"""
     cards = []
     # 不走 iter_cards：它滤掉无主 staging 卡，而候选裁决本来就发生在认领前——审核页是 CLI/人口径，收全量
     paths = [*(cfg.blocks_dir.rglob("*.md") if cfg.blocks_dir.exists() else []),
@@ -352,8 +391,17 @@ def review_data(cfg: Config) -> dict:
         f, body = fm.read_card(p)
         cands = _candidates_with_ctx(body.splitlines())
         if cands:
+            lines = body.splitlines()
+            _annotate_sections_full(lines, cands)
             cards.append({"id": f.get("id") or p.stem, "name": f.get("name") or p.name, "block": f.get("block") or "?",
                           "status": f.get("status") or "draft", "file": str(p.relative_to(cfg.root)), "candidates": cands})
+    _annotate_dups(cards)
+    rules = _load_playbooks(cfg)
+    for c in cards:
+        for x in c["candidates"]:
+            x["rule_hits"] = [{"id": r["id"], "name": r["name"], "text": r["text"]}
+                              for r in rules if len(terms(x["text"]) & r["_terms"]) >= 4]
+    rules = [{k: v for k, v in r.items() if not k.startswith("_")} for r in rules]   # 内部匹配字段不进 JSON
     dec_path = cfg.ontology / "review-decisions.json"
     decisions = {}
     if dec_path.exists():
@@ -362,7 +410,7 @@ def review_data(cfg: Config) -> dict:
         except GateError:
             decisions = {}
     total = sum(len(c["candidates"]) for c in cards)
-    return {"name": cfg.name, "cards": cards, "decisions": decisions,
+    return {"name": cfg.name, "cards": cards, "decisions": decisions, "rules": rules,
             "meta": {"cards": len(cards), "candidates": total,
                      "dot": sum(1 for c in cards for x in c["candidates"] if x["mark"] == "•"),
                      "sec": sum(1 for c in cards for x in c["candidates"] if x["mark"] == "§")}}

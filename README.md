@@ -43,9 +43,9 @@ knowledger 用一条流水线把两端焊住：进不要求先建 schema，出�
 
 以下数据全部来自本仓真实运行，非估算：
 
-- **零依赖，装完就是全部**：干净 venv `pip install knowledger` 后，site-packages 里只有 knowledger 自己（0 个第三方包；MCP 支持是可选 extra）。核心 **2,035 行 Python**。
+- **零依赖，装完就是全部**：干净 venv `pip install knowledger` 后，site-packages 里只有 knowledger 自己（0 个第三方包；MCP 支持是可选 extra）。核心 **2,119 行 Python**。
 - **性能**：一份 **2,600+ 行的真实业务 Excel**（sharedStrings / 内联字符串 / 数值 / 稀疏行列混合），`zipfile + ElementTree` 抽取耗时 **59 ms**，产出 3,689 行旁车 `.md`。
-- **30 个端到端测试**：六道关全链路、docx/xlsx 抽取与旁车过期重抽、坏文件不杀整轮、无主块拒绝写入；复审后加锁：卡改了没重 build → verify 报过期、MCP 不枚举无主卡、坏产物/坏卡只降级不 traceback。`python -m pytest tests/` 可复现。
+- **37 个端到端测试**：六道关全链路、docx/xlsx 抽取与旁车过期重抽、坏文件不杀整轮、无主块拒绝写入；复审后加锁：卡改了没重 build → verify 报过期、MCP 不枚举无主卡、坏产物/坏卡只降级不 traceback。`python -m pytest tests/` 可复现。
 - **真实输出**（虚构数据，从 init 到 verify 一条龙，未删减错误路径）：
 
   ```text

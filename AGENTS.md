@@ -12,6 +12,6 @@ links:
 wiki: 
 
 ## 状态区
-status: 运营中（v0.3.0；drift 影响半径 / verify 审计清单 / 候选审核页 open review / scripts/facts.py）
+status: 运营中（v0.4.0；drift 影响半径 / verify 审计清单 / 候选审核页 open review / scripts/facts.py）
 next: DeepSeek OCR 实测（等 DEEPSEEK_API_KEY，真实 .doc 样本已备）→ WorkBuddy 真实认领（product 6 张）→ 正也定 dev owner；细节 docs/HANDOVER.md（本地保留，不入仓）
 updated: 2026-11-30

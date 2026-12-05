@@ -12,6 +12,6 @@ links:
 wiki: 
 
 ## 状态区
-status: 运营中（v0.4.0 + S0'：基线刷新 / 资产台账 build/ASSETS.md / 关 6 扩非 deprecated / 悬空边关 / activate / review --type）
-next: S1' 核心导入（真源按派生副本、签字人=核心卡所在块 owner；先 30 行验机制再全量）→ 细节 docs/align-pipeline-design-v2.md 与 docs/HANDOVER.md（本地保留，不入仓）
+status: 运营中（v0.4.0 + S0'–S4'：基线/台账/import-table/align/unplaced/activate/recall --id/快照分片；107 测试）
+next: 待归位 11 张人工改挂（Rita）→ 外围素材补 keyword CSV 路径 → MCP 远程（S5，另案）→ 市场叫法别名表 Rita/黄玉确认；细节 docs/align-pipeline-design-v2.md 与 docs/HANDOVER.md（本地，不入仓）
 updated: 2026-12-05

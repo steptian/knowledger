@@ -8,7 +8,7 @@ from pathlib import Path
 from . import __version__
 from . import assets
 from . import compile as C
-from . import core, ingest, review
+from . import align, core, ingest, review
 from .config import ConfigError, load as load_cfg
 
 TEMPLATES = Path(__file__).parent / "templates"
@@ -150,6 +150,17 @@ def main(argv: list[str] | None = None) -> int:
     itb.add_argument("--refresh-definitions", action="store_true",
                      help="重导时用表里的概述/逻辑覆盖 ## 定义（默认不碰人写的定义）")
     itb.set_defaults(fn=lambda x: review.import_table(load_cfg(), x.xlsx, x.block, x.owner, x.refresh_definitions))
+
+    al_ = sp.add_parser("align", help="S2'：外围卡 ↔ 核心卡对齐——提议（人读）、实例化素材、落待审边（人审后才进产物）")
+    al_.add_argument("--material", help="外围素材目录：每份 md 建一张外围卡（按子目录前缀定类型；06_* 不建卡）")
+    al_.add_argument("--apply", metavar="CARD", help="把这张外围卡的提议落成待审边（需 --to --by；不自动签 ok）")
+    al_.add_argument("--to", help="目标核心卡 id")
+    al_.add_argument("--by", help="操作人，须是外围卡所在块 owner（与 approve 同表）")
+    al_.set_defaults(fn=lambda a: align.instantiate(load_cfg(), a.material)
+                     if a.material else
+                     align.apply(load_cfg(), a.apply, a.to, a.by)
+                     if a.apply else
+                     align.run(load_cfg()))
 
     ap_ = sp.add_parser("approve", help="人审一条边（关 6）；--all 批量背书本块全部待审边")
     for k in ("card", "rel", "other", "verdict"):

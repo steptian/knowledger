@@ -84,13 +84,14 @@ def _matrix_section(cfg: Config) -> list[str]:
     for _, f, _ in cards:
         if f.get("type") in core_t or not f.get("id"):
             continue   # 外围 = 源卡类型非核心；核心之间的层级边不是覆盖度
+        touched.add(str(f.get("id")))
         for r in f.get("relates_to", []) or []:
             if not isinstance(r, dict):
                 continue
             tgt = r.get("to") or r.get("from")
-            if not tgt:
+            # 只认指向核心卡的 ok 边：外围互指（cites/about）不是覆盖度（S2' 后外围卡有了自己的边）
+            if not tgt or type_of.get(str(tgt)) not in core_t:
                 continue
-            touched.add(str(f.get("id")))
             if r.get("review") == "ok":
                 ok.append((str(f.get("id")), str(tgt)))
     if not touched:
@@ -100,7 +101,7 @@ def _matrix_section(cfg: Config) -> list[str]:
     cores = sorted({t for _, t in ok})
     ptypes = sorted({type_of[s] for s, _ in ok})
     cells = {(t, type_of[s]) for s, t in ok}
-    lines = [f"列 = 外围卡类型（{len(touched)} 张有指向边的外围卡）· 格 = 存在指向该核心节点的 ok 边 · "
+    lines = [f"列 = 外围卡类型（外围 {len(touched)} 张）· 格 = 存在指向该核心节点的 ok 边 · "
              f"✓ {len(cells)} 格 / ok 边 {len(ok)} 条", ""]
     head = "| 核心节点 \\ 类型 | " + " | ".join(ptypes) + " |"
     lines += [head, "|---" + "|---" * len(ptypes) + "|"]

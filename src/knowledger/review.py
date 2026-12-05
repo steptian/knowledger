@@ -30,7 +30,7 @@ def _edges(cfg: Config) -> list[dict]:
             rvw = {"verdict": r.get("review"), "by": r.get("review_by"), "note": r.get("review_note")}
             out.append({"card": f.get("id"), "path": p, "idx": i, "rel": r.get("rel"),
                         "from": r.get("from"), "to": r.get("to"), "review": rvw,
-                        "block": f.get("block"), "status": f.get("status")})
+                        "block": f.get("block"), "status": f.get("status"), "type": f.get("type")})
     return out
 
 
@@ -58,23 +58,30 @@ def _source_lines(cfg: Config, body: str, names: list[str]) -> list[str]:
     return hits[:12]
 
 
-def run(cfg: Config, what: str, block: str | None, file: str | None = None) -> int:
+def run(cfg: Config, what: str, block: str | None, file: str | None = None, types: list[str] | None = None) -> int:
+    if types:
+        unknown = [t for t in types if t not in cfg.types]
+        if unknown:   # 拼错的类型名不能静默变成「待审 0 条」（复审：agent 会以为没有待办）
+            print(f"✗ 未知类型: {', '.join(unknown)}（可用：{', '.join(cfg.types)}）")
+            return 1
     if what == "import":
         return import_review(cfg, file)
     if what == "cards":
         from .ingest import review as _r
         return _r(cfg, block)
     if what == "edges":
-        return _review_edges(cfg, block)
+        return _review_edges(cfg, block, types)
     if what == "defs":
-        return _review_defs(cfg, block)
+        return _review_defs(cfg, block, types)
     return _review_tree(cfg, block)
 
 
-def _review_edges(cfg: Config, block: str | None) -> int:
+def _review_edges(cfg: Config, block: str | None, types: list[str] | None = None) -> int:
     edges = _edges(cfg)
     if block:
         edges = [e for e in edges if e["block"] == block]
+    if types:
+        edges = [e for e in edges if e.get("type") in types]
     pending = [e for e in edges if e["review"].get("verdict") not in ("ok", "wrong")]
     cards = _by_id(cfg)
     print(f"边：共 {len(edges)} 条，待审 {len(pending)} 条\n")
@@ -97,14 +104,16 @@ def _review_edges(cfg: Config, block: str | None) -> int:
                 print("  源文出现处:")
                 print("\n".join(hits))
         print(f"  → knowledger approve {e['card']} {e['rel']} {e['to'] or e['from']} ok|wrong --by <你> [备注]\n")
-    print("审完 → `knowledger check`（关 6：active 实例的边未经审则不过）→ `knowledger build`")
+    print("审完 → `knowledger check`（关 6：非 deprecated 实例的边未经审则不过）→ `knowledger build`")
     return 0
 
 
-def _review_defs(cfg: Config, block: str | None) -> int:
+def _review_defs(cfg: Config, block: str | None, types: list[str] | None = None) -> int:
     pending = []
     for p, f, body in iter_cards(cfg, include_staging=False):
         if block and f.get("block") != block:
+            continue
+        if types and f.get("type") not in types:
             continue
         d = _definition(body)
         if not d or d.startswith("（一句话") or "待确认" in d or f.get("status") == "draft":
@@ -120,9 +129,12 @@ def _review_defs(cfg: Config, block: str | None) -> int:
 def _review_tree(cfg: Config, block: str | None) -> int:
     """contains edges → tree. Reassigning a parent = editing the child's contains.from."""
     cards = _by_id(cfg)
+    edges = _edges(cfg)   # 预计算一次：原来每个节点重读整库，719 卡实测 13.2s
+    reviewed_contains = {e["card"] for e in edges
+                         if e["rel"] == "contains" and e["review"].get("verdict") in ("ok", "wrong")}
     children: dict[str, list[str]] = {}
     has_parent = set()
-    for e in _edges(cfg):
+    for e in edges:
         if e["rel"] != "contains":
             continue
         parent, child = e["from"], e["card"]   # child card declares `contains from: parent`
@@ -135,9 +147,7 @@ def _review_tree(cfg: Config, block: str | None) -> int:
 
     def walk(cid: str, depth: int):
         f = cards[cid][0]
-        rv = sum(1 for e in _edges(cfg) if e["card"] == cid and e["rel"] == "contains"
-                 and e["review"].get("verdict") in ("ok", "wrong"))
-        mark = "" if rv or cid in roots else "  ⏳ contains 未经审"
+        mark = "" if cid in reviewed_contains or cid in roots else "  ⏳ contains 未经审"
         print("  " * depth + f"{f.get('name', cid)}  ({f.get('type')}, {cid}){mark}")
         for ch in sorted(children.get(cid, []), key=lambda c: cards[c][0].get("name", "")):
             walk(ch, depth + 1)
@@ -249,6 +259,33 @@ def claim(cfg: Config, card: str, block: str | None, owner: str | None, by: str)
         print("  下一步：补 ## 定义（knowledger set-definition / MCP knowledger_set_definition）→ 要建关系先 review edges → knowledger check")
         return 0
     print(f"✗ staging/ 里找不到卡 {card}")
+    return 1
+
+
+def activate(cfg: Config, card: str, by: str) -> int:
+    """把卡 status 从 draft 置为 active（v2 §2 信任边界 1：外围卡的显式背书路径）。
+    权限与 approve / claim 同一张表：by 必须是该块 owner。只允许 draft → active。"""
+    for p, f, body in iter_cards(cfg, include_staging=True):
+        if f.get("id") != card:
+            continue
+        blk = cfg.blocks.get(f.get("block", ""))
+        owners = (blk.owners if blk else None) or []
+        if by not in owners:
+            raise ReviewDenied(f"{by} 不是 {f.get('block')} 块的 owner，无权置 active（该块 owners: {owners}）。by 必须是真人口述的 owner 名字。")
+        if f.get("status") != "draft":
+            print(f"✗ {card} status 是 {f.get('status')}，activate 只允许 draft → active")
+            return 1
+        f["status"] = "active"
+        p.write_text(fm.dump(f, body), encoding="utf-8")
+        pending = [r for r in f.get("relates_to", []) or []
+                   if isinstance(r, dict) and r.get("review") not in ("ok", "wrong")]
+        print(f"✓ {card} → active")
+        if pending:
+            print(f"  下一步：该卡还有 {len(pending)} 条未审边 → 先 `knowledger approve` 或 `knowledger check`")
+        else:
+            print("  下一步：`knowledger check` → `knowledger build`")
+        return 0
+    print(f"✗ 找不到卡 {card}")
     return 1
 
 

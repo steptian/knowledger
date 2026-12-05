@@ -7,6 +7,7 @@ from scratch.
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 import shutil
 from dataclasses import dataclass, asdict
@@ -30,7 +31,10 @@ def _zread(z, name: str) -> bytes:
     return z.read(name)
 
 API_ROW = re.compile(r"^\|\s*(GET|POST|PUT|DELETE|PATCH)\s*\|\s*`?([^|`]+)`?\s*\|\s*([^|]+?)\s*\|")
-H3 = re.compile(r"^###\s+[\d.]+\s*(.+)$")
+H3 = re.compile(r"^###\s+(.+)$")   # 任意前缀（旧版要求数字开头，实测漏 29%——v2 §4 S0'）
+# 枚举前缀（1.2 / 3、(4) / 五、后跟空格）。ponytail: 只在产出标题里剥、匹配与去重仍按原文——
+# 天花板是「### 3.14 是圆周率」这类数字开头的正文标题会被误剥；语料实测 0 条，遇到再收紧。
+ENUM_PREFIX = re.compile(r"^(?:\d{1,3}(?:\.\d{1,3})+|\d{1,3}[.、)）]|[（(]\d{1,3}[)）]|[一二三四五六七八九十]+[、.．])\s+")
 BOLD_BULLET = re.compile(r"^\s*-\s*\*\*([^*]{2,30})\*\*[：:]\s*(.+)$")
 SRC_LINE = re.compile(r"`(raw/[^`]+)`")
 
@@ -184,6 +188,11 @@ def scan(cfg: Config, sources: list[str]) -> int:
 
 
 # ---------- lark（飞书，外部命令） ----------
+# 钉 profile：lark-cli 的 currentApp 会被切到别的 app（2026-11-30 切过），
+# 那个 app 没有 docs 权限 → 拉文档静默失败。
+LARK_PROFILE = os.environ.get("LARK_PROFILE", "cli_a94075dedd78dcee")
+
+
 def lark(cfg: Config, urls: list[str]) -> int:
     """lark-cli docs +fetch 拉 markdown 落到 raw/feishu/，后续 cards 无感知。lark-cli 缺失时给出指路。"""
     import json
@@ -194,7 +203,7 @@ def lark(cfg: Config, urls: list[str]) -> int:
     for url in urls:
         try:
             r = subprocess.run(
-                ["lark-cli", "docs", "+fetch", "--doc", url, "--doc-format", "markdown", "--scope", "full"],
+                ["lark-cli", "--profile", LARK_PROFILE, "docs", "+fetch", "--doc", url, "--doc-format", "markdown", "--scope", "full"],
                 capture_output=True, text=True, timeout=120)
         except FileNotFoundError:
             print("✗ 找不到 lark-cli。飞书抓取是外部命令（核心零依赖）：安装后重试。")
@@ -252,24 +261,27 @@ def infer_block(cfg: Config, text: str, rel: Path) -> str:
 
 
 def extract_candidates(cfg: Config, text: str) -> list[dict]:
-    out: list[dict] = []
+    out: list[tuple[str, dict]] = []   # (去重 key = 原始标题, 候选)；去重按原文，产出标题才剥前缀（F10）
     noise = set(cfg.section_noise)
     for line in text.splitlines():
         m = API_ROW.match(line)
         if m:
-            out.append({"kind": "api", "title": m.group(3).strip(), "method": m.group(1), "path": m.group(2).strip()})
+            t = m.group(3).strip()
+            out.append((t, {"kind": "api", "title": t, "method": m.group(1), "path": m.group(2).strip()}))
             continue
         m = H3.match(line)
         if m and not any(n in m.group(1) for n in noise):
-            out.append({"kind": "section", "title": m.group(1).strip()})
+            raw = m.group(1).strip()
+            out.append((raw, {"kind": "section", "title": ENUM_PREFIX.sub("", raw, count=1)}))
             continue
         m = BOLD_BULLET.match(line)
         if m:
-            out.append({"kind": "bullet", "title": m.group(1).strip(), "note": m.group(2).strip()[:120]})
+            t = m.group(1).strip()
+            out.append((t, {"kind": "bullet", "title": t, "note": m.group(2).strip()[:120]}))
     seen, uniq = set(), []
-    for c in out:
-        if c["title"] not in seen:
-            seen.add(c["title"])
+    for key, c in out:
+        if key not in seen:
+            seen.add(key)
             uniq.append(c)
     return uniq
 
@@ -349,6 +361,23 @@ def _sidecar_stale(sidecar: Path, src_sha: str) -> bool:
     return bool(m) and m.group() != f"源 sha {src_sha}"
 
 
+def doc_files(cfg: Config) -> list[tuple[Path, Path]]:
+    """raw/ 里要建卡的文件 → [(绝对路径, 相对 raw/ 的路径)]。cards 与资产台账共用同一条遍历规则，别分叉。"""
+    out = []
+    for p in sorted(cfg.raw.rglob("*")):
+        if not p.is_file() or p == cfg.raw / "README.md":
+            continue
+        if p.name.startswith("."):
+            continue   # .DS_Store 一类： Finder 会在任何目录生成，不跳过就拿到一张卡
+        rel = p.relative_to(cfg.raw)
+        if rel.parts[0] == "material":
+            continue   # 素材区（约束类内容不进检索面，v2 §2 信任边界 2）；索引推后到素材真正落地
+        if p.name.endswith(SIDECAR_ENDS) and p.with_name(p.name[:-3]).exists():
+            continue   # 旁车；但对应原件已不在的 .docx.md 是正经文档，照常建卡
+        out.append((p, rel))
+    return out
+
+
 def cards(cfg: Config) -> int:
     if not cfg.raw.exists() or not any(cfg.raw.rglob("*")):
         print("raw/ 是空的，先 `knowledger scan <目录>`")
@@ -356,12 +385,9 @@ def cards(cfg: Config) -> int:
     cfg.staging.mkdir(exist_ok=True)
     manifest: list[ManifestItem] = []
     today = date.today().isoformat()
-    for p in sorted(cfg.raw.rglob("*")):
-        if not p.is_file() or p == cfg.raw / "README.md":
-            continue
-        if p.name.endswith(SIDECAR_ENDS) and p.with_name(p.name[:-3]).exists():
-            continue   # 旁车；但对应原件已不在的 .docx.md 是正经文档，照常建卡
-        rel = p.relative_to(cfg.raw)
+    claimed = {q.stem for q in cfg.blocks_dir.rglob("*.md")} if cfg.blocks_dir.exists() else set()
+    skipped = 0
+    for p, rel in doc_files(cfg):
         src_sha = sha(p)
         sidecar = p.with_name(p.name + ".md")   # 旁车：a.docx → a.docx.md
         text = _body_text(cfg, p, sidecar, src_sha[:12])
@@ -371,6 +397,9 @@ def cards(cfg: Config) -> int:
         needs_ocr = not text
         manifest.append(ManifestItem(doc_id, str(rel), src_sha, block, cfg.blocks[block].default_type, len(cands), needs_ocr))
         out = cfg.staging / f"{doc_id}.md"
+        if doc_id in claimed:
+            skipped += 1   # 认领后重跑：blocks/ 已有同 id，再写 staging 就是孤儿卡（manifest 仍记录，drift 不受影响）
+            continue
         existing = fm.read_card(out)[0] if out.exists() else {}
         owner = existing.get("owner", "待审")  # re-running cards must not wipe a human's review
         lines = [
@@ -399,7 +428,14 @@ def cards(cfg: Config) -> int:
         "docs": len(manifest), "candidates": sum(m.candidates for m in manifest),
         "items": [asdict(m) for m in manifest],
     }, ensure_ascii=False, indent=1), encoding="utf-8")
-    print(f"cards：{len(manifest)} 张 → staging/，候选条目 {sum(m.candidates for m in manifest)} 条")
+    tail = f"（{skipped} 张已认领，跳过 staging）" if skipped else ""
+    print(f"cards：{len(manifest) - skipped} 张 → staging/{tail}，候选条目 {sum(m.candidates for m in manifest)} 条")
+    # stale = staging 里源已变/已消失的卡（doc_id 不在本次 manifest）。只报不删：可能是人改过的卡，删不可逆（v2 复审 F2）
+    stale = sorted({q.stem for q in cfg.staging.glob("*.md") if not q.name.startswith("_")}
+                   - {m.doc_id for m in manifest})
+    if stale:
+        print(f"⚠ {len(stale)} 张过期（源已变或已消失）：{'、'.join(stale[:5])}{'…' if len(stale) > 5 else ''}")
+        print("  过期卡不在本次重写范围（保留人工编辑）；确认后自行 rm")
     return 0
 
 

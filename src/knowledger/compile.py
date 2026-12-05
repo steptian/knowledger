@@ -76,7 +76,9 @@ def extract(cfg: Config) -> dict:
                 edges.append({"rel": r["rel"], "from": f.get("id"), "other": other,
                               "direction": "in" if r.get("from") else "out",
                               "review": rvw,
-                              "evidence": {"file": str(p.relative_to(cfg.root)), "symbol": f"{f.get('id')}#{r['rel']}"}})
+                              "evidence": {"file": str(p.relative_to(cfg.root)), "symbol": f"{f.get('id')}#{r['rel']}"},
+                              # 同时写了 from 和 to 的边：把另一端也带上，否则悬空关校不到它（复审 F7）
+                              **({"to": r["to"]} if r.get("from") and r.get("to") else {})})
     rewrite: dict[str, str] = {}
     for r in grow:
         std = r["标准术语"]
@@ -95,6 +97,27 @@ def extract(cfg: Config) -> dict:
 
 
 # ---------- check ----------
+def _deprecated_ids(cfg: Config) -> set[str]:
+    """直读 blocks/ 与 staging/ 的 deprecated 卡 id。不走 iter_cards：它滤掉 owner 待审 的 staging 卡，
+    「无主且已废弃」会漏 → 指向它的边被误报 [悬空] 拦 build（复审 F1）。跳过 _ 开头（非卡文件）。"""
+    out: set[str] = set()
+    for base in (cfg.blocks_dir, cfg.staging):
+        if not base.exists():
+            continue
+        for p in base.rglob("*.md"):
+            if p.name.startswith("_"):
+                continue
+            f = fm.read_card(p)[0]
+            if f.get("status") in ("deprecated", "已废弃"):
+                out.add(str(f.get("id")))
+    return out
+
+
+def _edge_ends(ed: dict) -> tuple:
+    """from 卡 + other 端 + to 端（同时写了 from 和 to 的边另一端也要校验，复审 F7）。"""
+    return (ed["from"], ed["other"], ed.get("to"))
+
+
 def check(onto: dict, cfg: Config, fresh: dict | None = None) -> list[str]:
     problems: list[str] = []
     seen: set[str] = set()
@@ -114,6 +137,19 @@ def check(onto: dict, cfg: Config, fresh: dict | None = None) -> list[str]:
     for ed in onto["edges"]:
         if ed["rel"] not in cfg.relations:
             problems.append(f"[格式] 边 {ed['evidence']['symbol']} 关系非法 {ed['rel']}")
+    # 悬空边关：任一端不在实体集合 → 报错；但指向 deprecated 卡的边不报（那是「待重对齐」不是缺失，v2 §4 S0'）
+    live = {str(e["id"]) for e in onto["entities"]}
+    dead = _deprecated_ids(cfg)
+    for ed in onto["edges"]:
+        for end in _edge_ends(ed):
+            if end and str(end) not in live and str(end) not in dead:
+                problems.append(f"[悬空] 边 {ed['evidence']['symbol']} 端点 {end} 不存在")
+    # 指向已废弃的边：不阻断 rc，但必须可见（边仍在 ontology.json 里且指向非实体，S3' realign 要从这里接手）
+    dep = [ed for ed in onto["edges"] if any(str(x) in dead and str(x) not in live for x in _edge_ends(ed) if x)]
+    if dep:
+        print(f"  [指向已废弃] {len(dep)} 条 → 待重对齐")
+        for ed in dep[:5]:
+            print(f"    {ed['evidence']['symbol']} → {ed.get('to') or ed['other']}")
     if not onto["entities"]:
         problems.append("[格式] 一张卡都没编进去")
     if not onto["rewrite"]:
@@ -272,7 +308,8 @@ def build(cfg: Config) -> int:
     # 关 1/3/6 与 `knowledger check` 读同一张表。产物照常写出（图要能看待审项），不过关就非零退出
     probs = check(onto, cfg) + [
         f"{p.relative_to(cfg.root)}: {e}"
-        for p, f, _ in iter_cards(cfg, include_staging=False) for e in check_instance(f, cfg)]
+        # include_staging=True 与 check 同口径：有主 staging 卡的关 1/3/6 问题也要拦
+        for p, f, _ in iter_cards(cfg, include_staging=True) for e in check_instance(f, cfg)]
     for p in probs:
         print(f"  ✗ {p}")
     m = onto["meta"]

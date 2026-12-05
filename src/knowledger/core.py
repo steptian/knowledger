@@ -69,9 +69,9 @@ def check_instance(f: dict, cfg: Config) -> list[str]:
                 continue
             if r.get("rel") not in cfg.relations:
                 errs.append(f"关1 关系非法: {r.get('rel')}")
-            # 关 6：active 实例的每条边必须有人审过（verdict ∈ ok / wrong）；draft 不查
+            # 关 6：非 deprecated 实例的每条边必须有人审过（verdict ∈ ok / wrong）；draft 也查——没有「已背书」状态的边不进产物（v2 §2 信任边界 1）
             rv = r.get("review")
-            if f.get("status") == "active" and rv not in ("ok", "wrong"):
+            if f.get("status") not in ("deprecated", "已废弃") and rv not in ("ok", "wrong"):
                 errs.append(f"关6 边 {f.get('id')} --{r.get('rel')}--> {r.get('to') or r.get('from')} 未经人审（需 review.verdict: ok|wrong）")
     blk, owner = f.get("block"), f.get("owner")
     if blk and owner:
@@ -85,7 +85,8 @@ def check_instance(f: dict, cfg: Config) -> list[str]:
 
 
 def check(cfg: Config) -> int:
-    cards = iter_cards(cfg, include_staging=False)
+    # include_staging=True：有主 staging 卡带未审边也得拦（它已进 extract 产物），不查就是零背书进快照
+    cards = iter_cards(cfg, include_staging=True)
     bad = 0
     for p, f, _ in cards:
         errs = check_instance(f, cfg)

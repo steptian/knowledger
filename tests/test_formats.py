@@ -86,7 +86,7 @@ def test_docx_extraction_and_sidecar(kb: Path, tmp_path: Path):
     cards = list((kb / "staging").glob("*.md"))
     assert len(cards) == 1, "旁车不得单独建卡"
     body = cards[0].read_text(encoding="utf-8")
-    assert "§ 退款规则" in body and "需 OCR" not in body
+    assert "§ 退款规则" in body and "需 OCR" not in body   # 枚举前缀在产出标题里剥掉（复审 F10）
 
 
 def test_sidecar_manual_edit_wins(kb: Path, tmp_path: Path):

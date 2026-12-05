@@ -22,7 +22,7 @@ except ImportError:  # pragma: no cover
     raise SystemExit(2)
 
 from . import compile as C
-from . import core, ingest, review
+from . import core, fm, ingest, review
 from .config import Config, ConfigError, load as load_cfg
 
 mcp = FastMCP("knowledger")
@@ -51,8 +51,11 @@ def _err(msg: str, **kw) -> str:
 def knowledger_status() -> str:
     """知识库概况：块、owner、卡数、待审边数。先调这个了解结构再调别的。"""
     c = cfg()
-    cards = ingest.iter_cards(c, include_staging=False)
-    staging = list(c.staging.glob("*.md")) if c.staging.exists() else []
+    # include_staging=True：与 check / build 的「N 条实例」同口径（有主 staging 卡已进产物）——复审 F11
+    cards = ingest.iter_cards(c, include_staging=True)
+    # staging_cards 只数「无主待认领」的：有主 staging 卡已算进 instances，再数一次就是双计（复审）
+    staging = [q for q in (c.staging.glob("*.md") if c.staging.exists() else [])
+               if (fm.read_card(q)[0].get("owner") or "待审") == "待审"]
     edges = review._edges(c)
     pending = [e for e in edges if e["review"].get("verdict") not in ("ok", "wrong")]
     return _ok(name=c.name, root=str(c.root),

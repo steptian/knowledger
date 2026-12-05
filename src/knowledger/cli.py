@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 
 from . import __version__
+from . import assets
 from . import compile as C
 from . import core, ingest, review
 from .config import ConfigError, load as load_cfg
@@ -84,7 +85,7 @@ def main(argv: list[str] | None = None) -> int:
 
     sp.add_parser("check", help="关 1 结构 + 关 3 块归属 + 关 6 边已人审").set_defaults(fn=lambda a: core.check(load_cfg()))
     l = sp.add_parser("lint", help="关 2：术语覆盖率 + 待归一队列")
-    l.add_argument("--upstream", help="上游目录（藏经阁同步检测）")
+    l.add_argument("--upstream", help="上游目录（与上游源同步检测）")
     l.set_defaults(fn=lambda a: core.lint(load_cfg(), a.upstream))
     sp.add_parser("snapshot", help="关 4：deprecated 物理移出快照").set_defaults(fn=lambda a: core.snapshot(load_cfg()))
     sp.add_parser("selftest", help="故意违规样例必须被拦").set_defaults(fn=lambda a: core.selftest(load_cfg()))
@@ -104,17 +105,24 @@ def main(argv: list[str] | None = None) -> int:
     q.add_argument("query")
     q.set_defaults(fn=lambda x: C.recall_cmd(load_cfg(), x.query))
     sp.add_parser("drift", help="哪些源文档变了 → 待重审").set_defaults(fn=lambda x: C.drift(load_cfg()))
+    sp.add_parser("assets", help="生成资产台账 → build/ASSETS.md（聚合/完整性/覆盖度矩阵，人看）").set_defaults(
+        fn=lambda a: assets.run(load_cfg()))
     rv = sp.add_parser("review", help="待审清单")
     rv.add_argument("what", choices=["cards", "edges", "defs", "tree", "import"])
     rv.add_argument("--block")
+    rv.add_argument("--type", action="append", help="按实例类型过滤（可多次传，取并集；仅 defs / edges 生效）")
     rv.add_argument("--file", help="review import：指定导出文件路径（默认取 ~/Downloads 最新）")
-    rv.set_defaults(fn=lambda x: review.run(load_cfg(), x.what, x.block, getattr(x, "file", None)))
+    rv.set_defaults(fn=lambda x: review.run(load_cfg(), x.what, x.block, getattr(x, "file", None), getattr(x, "type", None)))
     cl = sp.add_parser("claim", help="认领一张 staging 卡：写 owner、归位 blocks/<块>/（权限=关 3 同表）")
     cl.add_argument("card")
     cl.add_argument("--block", help="纠正归属块（默认卡上机器推断的块）")
     cl.add_argument("--owner", help="责任人（默认同 --by）")
     cl.add_argument("--by", required=True, help="操作人，须是该块 owner")
     cl.set_defaults(fn=lambda a: review.claim(load_cfg(), a.card, a.block, a.owner, a.by))
+    ac = sp.add_parser("activate", help="把卡 status 从 draft 置为 active（权限=块 owner，与 approve/claim 同表）")
+    ac.add_argument("card")
+    ac.add_argument("--by", required=True, help="操作人，须是该块 owner")
+    ac.set_defaults(fn=lambda a: review.activate(load_cfg(), a.card, a.by))
     sp.add_parser("graph", help="输出 Mermaid 关系图文本（贴飞书/Notion 即可看）").set_defaults(
         fn=lambda x: review.mermaid_cmd(load_cfg()))
     o_ = sp.add_parser("open", help="浏览器打开 build/ 下的页面：graph（默认，待办总览）或 review（候选审核，键盘流）")

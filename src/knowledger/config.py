@@ -29,6 +29,7 @@ class TypeSpec:
     block: str
     required: list[str]
     enum: dict[str, list[str]] = field(default_factory=dict)
+    core: bool = False   # 覆盖度矩阵只认显式标记的核心类型（v2 §4 S1'）；未标记时台账不渲染矩阵
 
 
 @dataclass
@@ -142,7 +143,7 @@ def load(start: Path | None = None) -> Config:
             for n, b in data["blocks"].items()
         }
         types = {
-            n: TypeSpec(n, t["block"], list(t.get("required", [])), dict(t.get("enum", {})))
+            n: TypeSpec(n, t["block"], list(t.get("required", [])), dict(t.get("enum", {})), bool(t.get("core", False)))
             for n, t in data["types"].items()
         }
         cfg = Config(

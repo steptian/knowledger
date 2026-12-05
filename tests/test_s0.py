@@ -339,8 +339,10 @@ _INSTANCE = Path("/Users/steptian/Documents/企业数字化/正也/会议/统一
 
 @pytest.mark.skipif(not _INSTANCE.exists(), reason="实例仓不在本机")
 def test_enum_prefix_zero_false_positives_on_instance_titles():
-    """F10 验收（只读）：实例仓 raw/ 的 283 个真实 H3 标题——剥 193、误伤 0；
-    「数字-章节码 / 年份开头 / 单位数字」类按构造不剥。实例仓若更新，数字会大声失败提醒重新验证。"""
+    """F10 验收（只读）：实例仓 raw/ 的 283 个真实 H3 标题——剥 230、误伤 0；
+    「数字-章节码 / 年份开头 / 单位数字」类按构造不剥。2026-12-05 补字母枚举形态（A.2.1）后
+    由 193 → 230，新增 37 条全为字母枚举（人工逐条看过，形态异常 0）。
+    实例仓若更新，数字会大声失败提醒重新验证。"""
     import re
     h3 = re.compile(r"^###\s+(.+)$")
     from knowledger.ingest import ENUM_PREFIX
@@ -354,7 +356,7 @@ def test_enum_prefix_zero_false_positives_on_instance_titles():
                    if (m := h3.match(ln))]
     stripped = [ENUM_PREFIX.sub("", t, count=1) for t in titles]
     assert len(titles) == 283, f"基线漂移：现在 {len(titles)} 个标题，重新人工核验后更新数字"
-    assert sum(1 for a, b in zip(titles, stripped, strict=True) if a != b) == 193, "剥离数变化需重新核验 0 误伤"
+    assert sum(1 for a, b in zip(titles, stripped, strict=True) if a != b) == 230, "剥离数变化需重新核验 0 误伤"
     assert all(stripped), "剥完不得为空"
     for t in titles:
         if re.match(r"^\d+-", t) or re.match(r"^\d{4}[ 年]", t) or re.match(r"^\d+(?:\.\d+)?[A-Za-z\u4e00-\u9fa5]", t):

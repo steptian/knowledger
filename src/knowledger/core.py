@@ -43,6 +43,10 @@ def check_instance(f: dict, cfg: Config) -> list[str]:
     for k in cfg.common_required:
         if k not in f or f[k] in ("", [], None):
             errs.append(f"关1 缺字段 {k}")
+    # 关 1 id 形状：必须字母开头（v2 §4 S1'）。纯数字 id 会被 fm._scalar 整数化，approve/tree/get 当天失效；
+    # 核心表导入统一加 F- 前缀，这道关是兜底（顺带能查出已 int 化的历史卡：str(93) 不匹配）。
+    if f.get("id") not in (None, "") and not re.fullmatch(r"[A-Za-z][A-Za-z0-9-]*", str(f.get("id"))):
+        errs.append(f"关1 id 形状非法: {f['id']}（须字母开头，仅字母/数字/连字符）")
     if f.get("status") and f["status"] not in cfg.status_enum:
         errs.append(f"关1 status 非法: {f['status']}")
     t = cfg.types.get(f.get("type", ""))

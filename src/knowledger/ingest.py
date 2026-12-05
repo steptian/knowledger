@@ -100,8 +100,8 @@ def _col_no(ref: str) -> int:
     return n
 
 
-def extract_xlsx(p: Path) -> str:
-    """每张 sheet → `## Sheet: 名` + pipe 表行（sharedStrings / 内联字符串 / 数值，公式取缓存值）。"""
+def _sheets(p: Path) -> list[tuple[str, list[dict[int, str]]]]:
+    """xlsx → [(sheet 名, [行单元格 {1-based 列号: 文本}]])]（sharedStrings / 内联字符串 / 数值，公式取缓存值）。"""
     import xml.etree.ElementTree as ET
     import zipfile
     NS = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
@@ -132,19 +132,51 @@ def extract_xlsx(p: Path) -> str:
                 continue
             path = (target.lstrip("/") if target.startswith("/")
                     else target if target.startswith("xl/") else "xl/" + target)
-            lines = [f"## Sheet: {s.get('name')}", ""]
+            rows: list[dict[int, str]] = []
             for row in ET.fromstring(_zread(z, path)).iter(f"{NS}row"):
                 cells: dict[int, str] = {}
                 for c in row.iter(f"{NS}c"):
                     idx = _col_no(c.get("r") or "") or len(cells) + 1   # 稀疏行按 r 属性归位，无 r 按出现顺序补位
                     cells[idx] = re.sub(r"\s*\r?\n\s*", " ", _xlsx_cell(c, shared))
                 if cells:
-                    row_cells = [cells.get(i, "") for i in range(1, max(cells) + 1)]
-                    if any(x.strip() for x in row_cells):
-                        lines.append("| " + " | ".join(row_cells) + " |")
-            if len(lines) > 2:
-                out.append("\n".join(lines))
+                    rows.append(cells)
+            out.append((s.get("name") or "", rows))
+        return out
+
+
+def extract_xlsx(p: Path) -> str:
+    """每张 sheet → `## Sheet: 名` + pipe 表行。结构化读行请用 iter_xlsx_rows（管道表遇 `|` 会错位）。"""
+    out = []
+    for name, rows in _sheets(p):
+        lines = [f"## Sheet: {name}", ""]
+        for cells in rows:
+            row_cells = [cells.get(i, "") for i in range(1, max(cells) + 1)]
+            if any(x.strip() for x in row_cells):
+                lines.append("| " + " | ".join(row_cells) + " |")
+        if len(lines) > 2:
+            out.append("\n".join(lines))
     return "\n\n".join(out)
+
+
+def iter_xlsx_rows(p: Path, sheet: int | str = 1) -> list[dict]:
+    """第 sheet 张 sheet（1-based 序号或 sheet 名）→ 按表头名键控的 dict 行列表（第一行为表头）。
+    结构化读法：**不要**解析 extract_xlsx 的管道表——单元格含 `|` 会错位。"""
+    sheets = _sheets(p)
+    if isinstance(sheet, int):
+        if not 1 <= sheet <= len(sheets):
+            raise ValueError(f"sheet {sheet} 不存在（该文件共 {len(sheets)} 张 sheet）")
+        name, rows = sheets[sheet - 1]
+    else:
+        hit = [(n, r) for n, r in sheets if n == sheet]
+        if not hit:
+            raise ValueError(f"sheet `{sheet}` 不存在（有：{', '.join(n for n, _ in sheets)}）")
+        name, rows = hit[0]
+    if not rows:
+        return []
+    headers = {i: t.strip() for i, t in rows[0].items() if t.strip()}
+    if not headers:
+        raise ValueError(f"sheet `{name}` 第一行没有表头")
+    return [{headers[i]: cells.get(i, "") for i in sorted(headers)} for cells in rows[1:]]
 
 
 def run_ocr(tmpl: str, p: Path) -> str:

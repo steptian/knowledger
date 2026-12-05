@@ -12,12 +12,12 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 
 from . import fm
 from .config import Config
-from .ingest import iter_cards
+from .ingest import iter_cards, iter_xlsx_rows
 
 
 def _edges(cfg: Config) -> list[dict]:
@@ -220,6 +220,240 @@ def approve(cfg: Config, card: str, rel: str, other: str, verdict: str, note: st
         return 0
     print(f"✗ 找不到卡 {card}")
     return 1
+
+
+# ---------- S1'：核心表导入 + 批量背书 ----------
+
+# versions 取值约定（v2 §3 J7）：本轮落一个固定枚举写死在此；要变改这一行（未来可娜进 knowledger.yaml）。
+TABLE_VERSION = "2026-11"
+REQUIRED_COLS = ("功能ID", "父级ID", "层级", "功能名称")
+SENTINEL_PARENTS = ("", "0")   # 父级哨兵：不建边（实测恰 15 行，全部是 '0'）
+
+
+def _row_sha8(row: dict) -> str:
+    """一行 13 格的指纹。**带 `r` 前缀**：`fm._scalar` 会把全数字标量 int 化（真实表 719 行里 14 行），
+    回读成 int 后与新算的 str 比不相等 → 同一张表原样重导也会剥掉这 14 条戳（复审实测）。"""
+    import hashlib
+    return "r" + hashlib.sha256("\x1f".join(row.values()).encode("utf-8")).hexdigest()[:8]
+
+
+def _norm_sha8(v) -> str:
+    """row_sha 比较前归一化：去掉可选的 `r` 前缀并转 str。
+    `fm._scalar` 会把全数字标量 int 化（真实表 719 行里 14 行），而前缀是后加的——
+    两侧都归一化，老格式（无前缀）与新格式（有前缀）才能对上，否则首次重导会把全部戳剥掉。"""
+    s = str(v or "")
+    return s[1:] if s.startswith("r") else s
+
+
+def _table_definition(row: dict) -> str:
+    """定义 = 功能概述 + 重点逻辑；两者皆空 → 占位并标「源表未填」。"""
+    o, lg = (row.get("功能概述") or "").strip(), (row.get("重点逻辑") or "").strip()
+    if not o and not lg:
+        return "（源表未填）"
+    return "\n\n".join(p for p in (o, f"重点逻辑：{lg}" if lg else "") if p)
+
+
+def _strip_stamp(edge: dict) -> None:
+    for k in ("review", "review_by", "review_at", "review_note"):
+        edge.pop(k, None)
+
+
+def _merge_contains(rels: list[dict], parent: str | None, row8: str, owner: str, now: str,
+                     prev_row8: str | None = None) -> int:
+    """合并 contains 边，返回重导后仍待审的边数。
+    规则（v2 §4 S1'）：非 contains 边不动；现状边 = 最后一条非 wrong 的 contains；
+    父不变且**卡上记录的 row_sha == 当前行 sha** → 保留戳，否则剥戳回到待审；
+    父节点变化照 move 的做法：旧边标 wrong，新边待审。哨兵父不建边。
+    有效性看卡上的 row_sha，不看 note 形状——否则人工逐条审的戳（非 batch 形状）会在重导时被误剥。"""
+    contains = [r for r in rels if r.get("rel") == "contains"]
+    cur = None
+    for r in contains:
+        if r.get("review") != "wrong":
+            cur = r   # 取最后一条非 wrong 的当现状
+    for r in contains:
+        if r is not cur and r.get("review") != "wrong":   # 重复的现状边（异常态）：归并掉
+            r["review"], r["review_by"], r["review_at"], r["review_note"] = "wrong", owner, now, "import-table 重导：一张卡只保留一条有效 contains"
+    if cur is None:
+        # 人已判 wrong 且表里父节点没变 → 不再追加待审边；否则「重导 + --all」会把人否定的边翻回 ok
+        if parent and any(r.get("review") == "wrong" and str(r.get("from") or "") == parent for r in contains):
+            return 0
+        if parent:
+            rels.append({"rel": "contains", "from": parent})
+            return 1
+        return 0
+    old_from = str(cur.get("from") or "")
+    if old_from == parent:
+        if cur.get("review") in ("ok", "wrong") and prev_row8 and _norm_sha8(prev_row8) == _norm_sha8(row8):
+            return 0   # 戳仍有效：父没变且该行内容没变（口径 = 卡上的 row_sha，与 note 形状无关）
+        _strip_stamp(cur)
+        return 1
+    cur["review"], cur["review_by"], cur["review_at"] = "wrong", owner, now
+    cur["review_note"] = f"import-table 重导：父节点 {old_from or '（无）'} → {parent or '（根）'}"
+    if parent:
+        rels.append({"rel": "contains", "from": parent})
+        return 1
+    return 0
+
+
+def import_table(cfg: Config, xlsx: str, block: str, owner: str, refresh_definitions: bool = False) -> int:
+    """S1'：核心表 xlsx 每行 → 一张核心卡（id=F-<功能ID>，status=active，层级 1–2 BigFeature / 3–4 SubFeature）。
+    合并写：重导保留 owner / status / versions / 非 contains 边 / 仍有效的 review 戳；定义一律不碰，除非 --refresh-definitions。"""
+    import zipfile
+    if block not in cfg.blocks:
+        print(f"✗ 未定义的块: {block}（可用：{', '.join(cfg.blocks)}）")
+        return 1
+    if owner not in (cfg.blocks[block].owners or []):
+        print(f"✗ 关3 {owner} 无 {block} 块写权（owners: {cfg.blocks[block].owners}）")
+        return 1
+    for t in ("BigFeature", "SubFeature"):
+        spec = cfg.types.get(t)
+        if spec is None or spec.block != block:
+            print(f"✗ 类型 {t} 未在 knowledger.yaml 定义或不在 {block} 块——import-table 需要这两个 core 类型")
+            return 1
+    try:
+        rows = iter_xlsx_rows(Path(xlsx))
+    except (ValueError, KeyError, OSError, zipfile.BadZipFile) as e:
+        print(f"✗ 读不了表 {xlsx}: {e}")
+        return 1
+    if rows:
+        missing = [c for c in REQUIRED_COLS if c not in rows[0]]
+        if missing:   # 单一来源单一格式：缺列就报错退出，不做 --map 映射（v2 §4 S1'）
+            print(f"✗ 缺必填列: {'、'.join(missing)}（表头只有：{'、'.join(rows[0])}）")
+            return 1
+    # 校验先行：任何一行不合法就不写任何卡（写一半的表比不写更糟）
+    errs: list[str] = []
+    ids: dict[str, dict] = {}   # 功能ID → 行
+    for no, row in enumerate(rows, 2):   # 表头是第 1 行
+        fid = (row.get("功能ID") or "").strip()
+        if not fid:
+            errs.append(f"第{no}行 功能ID 为空")
+            continue
+        if fid in ids:
+            errs.append(f"第{no}行 功能ID 重复: {fid}")
+        ids[fid] = row
+        if not (row.get("功能名称") or "").strip():
+            errs.append(f"第{no}行（{fid}）功能名称为空")
+        try:
+            lvl = int(str(row.get("层级") or "").strip())
+            if lvl not in (1, 2, 3, 4):
+                raise ValueError
+        except ValueError:
+            errs.append(f"第{no}行（{fid}）层级不是 1–4 的整数: {row.get('层级')!r}")
+    for fid, row in ids.items():
+        pid = (row.get("父级ID") or "").strip()
+        if pid not in SENTINEL_PARENTS and pid not in ids:
+            errs.append(f"行 {fid} 父级ID {pid} 在表里不存在（悬空父）")
+    if errs:
+        for e in errs[:20]:
+            print(f"✗ {e}")
+        print(f"✗ 表校验失败：{len(errs)} 个问题，未写任何卡")
+        return 1
+    if not ids:
+        print("✗ 表里没有数据行")
+        return 1
+
+    sources = [{"doc": Path(xlsx).name, "version": TABLE_VERSION}]
+    now = datetime.now().isoformat(timespec="seconds")
+    existing = {str(f.get("id")): p for p, f, _ in iter_cards(cfg, include_staging=False)}
+    made = merged = pending = 0
+    for fid, row in ids.items():
+        cid = f"F-{fid}"
+        t = "BigFeature" if int(str(row.get("层级")).strip()) <= 2 else "SubFeature"
+        row8 = _row_sha8(row)
+        pid = (row.get("父级ID") or "").strip()
+        parent = None if pid in SENTINEL_PARENTS else f"F-{pid}"
+        old = existing.get(cid)
+        if old:
+            prev, body = fm.read_card(old)
+            merged += 1
+        else:
+            prev, body = {}, ""
+            made += 1
+        rels = [r for r in (prev.get("relates_to") or []) if isinstance(r, dict)]
+        pending += _merge_contains(rels, parent, row8, owner, now, prev.get("row_sha"))
+        f = {
+            "id": cid, "type": t, "name": (row.get("功能名称") or "").strip(),
+            "owner": prev.get("owner") or owner,   # 保留 owner（合并写）；新卡用 --owner
+            "block": block, "status": prev.get("status") or "active",   # 保留 status：deprecated 卡重导不得复活
+            "valid_from": prev.get("valid_from") or date.today().isoformat(),
+            "version": TABLE_VERSION, "versions": prev.get("versions") or [TABLE_VERSION],
+            "sources": sources, "row_sha": row8,
+            "relates_to": rels,
+        }
+        if refresh_definitions or not body:
+            body = f"## 定义\n{_table_definition(row)}\n\n## 待验证 / 争议\n无\n"
+        elif "## 定义" not in body:
+            body = body.rstrip() + f"\n\n## 定义\n{_table_definition(row)}\n"
+        dst = cfg.blocks_dir / block / t.lower() / f"{cid}.md"
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        dst.write_text(fm.dump(f, body), encoding="utf-8")
+        if old and old.resolve() != dst.resolve():
+            old.unlink()   # 类型变了（层级 2↔3 跨界）或手挪过目录：按 claim 的做法归位，不留双份
+        print(f"{'+' if not old else '·'} {cid} {f['name']} [{t}] ← {parent or '（根）'}{'' if not old else '（合并）'}")
+    print(f"\nimport-table：新增 {made} · 合并 {merged} · 待审边 {pending} → blocks/{block}/")
+    if pending:
+        print(f"下一步：knowledger approve --block {block} --all --by {owner} --xlsx {xlsx}")
+    else:
+        print("下一步：knowledger check → knowledger build")
+    return 0
+
+
+def approve_all(cfg: Config, block: str, by: str, xlsx: str, exported: str | None, extra: str = "",
+                rel: str = "contains") -> int:
+    """S1' 批量背书：把**本块**指定关系（默认 contains）的待审边签成 ok（--all 只作用于本块，不越界）。
+    每条边照常落 review: ok / review_by / review_at / review_note（门禁代码零改动），
+    note 自动写证据指针 batch:<源表 sha8>:<该卡 row_sha>:<导出日期>。
+    默认只签 contains：S2' 的对齐边（covers / about / applies_to）必须人逐条审，不能被 --all 顺带签掉。"""
+    import hashlib
+    if block not in cfg.blocks:
+        print(f"✗ 未定义的块: {block}（可用：{', '.join(cfg.blocks)}）")
+        return 1
+    if rel not in cfg.relations:
+        print(f"✗ 未知关系: {rel}（可用：{', '.join(cfg.relations)}）")
+        return 1
+    if by not in (cfg.blocks[block].owners or []):
+        raise ReviewDenied(f"{by} 不是 {block} 块的 owner，无权批量背书（该块 owners: {cfg.blocks[block].owners}）。by 必须是真人口述的 owner 名字。")
+    xp = Path(xlsx)
+    if not xp.exists():
+        print(f"✗ 源表不存在: {xp}")
+        return 1
+    src8 = hashlib.sha256(xp.read_bytes()).hexdigest()[:8]
+    m = re.search(r"(20\d{2})-?(\d{2})-?(\d{2})", xp.name)
+    if exported:
+        exp = exported
+    elif m:
+        exp = "-".join(m.groups())
+    else:
+        print("✗ 导出日期认不出：用 --exported 传入，或让文件名带上 20261124 形式的日期")
+        return 1
+    ok = 0
+    skipped = 0   # 没有 row_sha 的手写卡：签了会写出 batch:<sha8>:-:<日期> 这种伪证据指针
+    for p, f, body in iter_cards(cfg, include_staging=True):
+        if f.get("block") != block:
+            continue
+        if not f.get("row_sha"):
+            skipped += 1
+            continue
+        stamp = f"batch:{src8}:{f.get('row_sha')}:{exp}"
+        note = stamp + (f" {extra}" if extra else "")
+        changed = False
+        for r in f.get("relates_to", []) or []:
+            if not isinstance(r, dict) or r.get("review") in ("ok", "wrong") or r.get("rel") != rel:
+                continue   # 已审过的边不重签；非目标关系的边不碰（对齐边要人逐条审）
+            r["review"], r["review_by"] = "ok", by
+            r["review_at"] = datetime.now().isoformat(timespec="seconds")
+            r["review_note"] = note
+            changed = True
+            ok += 1
+            print(f"✓ {f.get('id')} --{r.get('rel')}--> {r.get('to') or r.get('from')}  ok  （{stamp}）")
+        if changed:
+            p.write_text(fm.dump(f, body), encoding="utf-8")
+    print(f"\n批量背书 [{block} · {rel}]：{ok} 条 → ok（by {by}，源表 sha8 {src8}，导出 {exp}）")
+    if skipped:
+        print(f"  跳过 {skipped} 张没有 row_sha 的卡（非导入卡，逐条 approve）")
+    if ok:
+        print("下一步：knowledger check → knowledger build")
+    return 0
 
 
 # ---------- claim ----------

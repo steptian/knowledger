@@ -16,7 +16,7 @@ def parse(text: str) -> tuple[dict, str]:
     if end < 0:
         return {}, text
     fm_text = text[3:end].strip("\n")
-    body = text[end + 4:]
+    body = text[end + 4:].lstrip("\n")   # 回读不剥前导空行 → 每轮写回都多一个空行，719 张卡每次全改动、git diff 失去行级作用
     fm: dict = {}
     cur = None
     for raw in fm_text.splitlines():

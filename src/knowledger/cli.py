@@ -48,7 +48,21 @@ def _init(args) -> int:
 
 
 def _approve(a) -> int:
-    return review.approve(load_cfg(), a.card, a.rel, a.other, a.verdict, a.note, a.by)
+    if a.all:
+        if a.card or a.rel or a.other or a.verdict:
+            print("✗ --all 批量模式不传 card/rel/other/verdict（那是单条模式）")
+            return 1
+        if not a.block:
+            print("✗ --all 需要 --block（批量背书只作用于本块，不越界）")
+            return 1
+        if not a.xlsx:
+            print("✗ --all 需要 --xlsx（证据指针 batch:<源表 sha8>:<行 sha>:<日期> 要算源表指纹）")
+            return 1
+        return review.approve_all(load_cfg(), a.block, a.by, a.xlsx, a.exported, a.note or a.note_kw, a.batch_rel)
+    if not (a.card and a.rel and a.other and a.verdict):
+        print("✗ 单条审批需要 card rel other verdict 四个位置参数（或用 --block <块> --all 批量）")
+        return 1
+    return review.approve(load_cfg(), a.card, a.rel, a.other, a.verdict, a.note or a.note_kw, a.by)
 
 
 def _serve(_) -> int:
@@ -129,10 +143,25 @@ def main(argv: list[str] | None = None) -> int:
     o_.add_argument("what", nargs="?", choices=["graph", "review"], default="graph")
     o_.set_defaults(fn=lambda x: review.open_html(load_cfg(), x.what))
     sp.add_parser("serve", help="以 MCP server 启动（stdio）。需 pip install knowledger[mcp]").set_defaults(fn=_serve)
-    ap_ = sp.add_parser("approve", help="人审一条边（关 6）")
+    itb = sp.add_parser("import-table", help="核心表 xlsx → 核心卡（每行一卡，id=F-<功能ID>，层级 → contains 边；合并写）")
+    itb.add_argument("xlsx")
+    itb.add_argument("--block", default="product", help="目标块（默认 product）")
+    itb.add_argument("--owner", required=True, help="新卡 owner（须在该块 owners 里；已有卡保留原 owner）")
+    itb.add_argument("--refresh-definitions", action="store_true",
+                     help="重导时用表里的概述/逻辑覆盖 ## 定义（默认不碰人写的定义）")
+    itb.set_defaults(fn=lambda x: review.import_table(load_cfg(), x.xlsx, x.block, x.owner, x.refresh_definitions))
+
+    ap_ = sp.add_parser("approve", help="人审一条边（关 6）；--all 批量背书本块全部待审边")
     for k in ("card", "rel", "other", "verdict"):
-        ap_.add_argument(k)
+        ap_.add_argument(k, nargs="?")
     ap_.add_argument("note", nargs="?", default="")
+    ap_.add_argument("--block", help="--all 时必传：只背书这个块的边")
+    ap_.add_argument("--all", action="store_true", help="批量背书本块全部待审边")
+    ap_.add_argument("--xlsx", help="--all 时必传：源表路径，算证据指针的源表 sha8")
+    ap_.add_argument("--exported", help="源表导出日期（默认从文件名里的 20261124 解析）")
+    ap_.add_argument("--note", dest="note_kw", default="", help="--all 时附加在证据指针后的备注")
+    ap_.add_argument("--batch-rel", default="contains",
+                     help="--all 只背书这种关系的边（默认 contains；对齐边 covers/about/applies_to 要人逐条审）")
     ap_.add_argument("--by", required=True, help="审核人")
     ap_.set_defaults(fn=_approve)
 

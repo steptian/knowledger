@@ -6,6 +6,8 @@ dist/
 build/
 .DS_Store
 docs/HANDOVER.md
+docs/align-pipeline-design.md
+design-demos/
 TASKS.json
 TASKS.md
 TASKS.json

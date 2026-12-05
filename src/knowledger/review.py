@@ -309,12 +309,14 @@ def _merge_contains(rels: list[dict], parent: str | None, row8: str, owner: str,
     return 0
 
 
-def _realign_removed(cfg: Config, block: str, prev_scan: dict, new_cids: set[str], now: str) -> int:
+def _realign_removed(cfg: Config, block: str, prev_scan: dict, new_cids: set[str], now: str,
+                     reparented_ids: list[str] | None = None) -> int:
     """S3' 核心变更波及：不在新表的核心卡 → status deprecated（不删文件，保留人写的定义与边）。
-    指向它们的 ok 边 → ontology/realign.md（重跑覆盖；0 条且无旧文件则不写）。返回新标 deprecated 张数。"""
+    指向 removed ∪ reparented 卡的 ok 边 → ontology/realign.md（重跑覆盖；0 条且无旧文件则不写）。
+    返回新标 deprecated 张数。"""
     removed = sorted(cid for cid, (_, f) in prev_scan.items()
                      if cid not in new_cids and f.get("type") in ("BigFeature", "SubFeature")
-                     and f.get("block") == block)
+                     and f.get("block") == block and f.get("row_sha"))   # 只动表导入过的卡：手工核心卡（无 row_sha）不归表管，重导不得误标废弃
     n_new = 0
     for cid in removed:
         p = prev_scan[cid][0]
@@ -325,21 +327,23 @@ def _realign_removed(cfg: Config, block: str, prev_scan: dict, new_cids: set[str
         p.write_text(fm.dump(f2, body2), encoding="utf-8")
         n_new += 1
     realign_p = cfg.ontology / "realign.md"
+    watch = set(removed) | set(reparented_ids or [])   # 规格：removed ∪ reparented
     rows: list[str] = []
     for _, f2, _ in iter_cards(cfg, include_staging=False):
         for r in f2.get("relates_to", []) or []:
-            if not isinstance(r, dict) or r.get("review") != "ok" or str(r.get("to") or "") not in removed:
+            if not isinstance(r, dict) or r.get("review") != "ok" or str(r.get("to") or "") not in watch:
                 continue
-            old_name = str(prev_scan[str(r["to"])][1].get("name") or "")
-            rows.append(f"- `{f2.get('id')}` 「{f2.get('name')}」 --{r.get('rel')}--> `{r['to']}` 「{old_name}」"
-                        f" ｜ 建议：改挂（align --apply {f2.get('id')} --to <新核心id> --by <owner>）或确认废弃")
+            old_name = str(prev_scan[str(r["to"])][1].get("name") or "") if str(r["to"]) in prev_scan else ""
+            why = "已 deprecated" if str(r["to"]) in removed else "已换父（归属层级变了）"
+            rows.append(f"- `{f2.get('id')}` 「{f2.get('name')}」 --{r.get('rel')}--> `{r['to']}` 「{old_name}」（{why}）"
+                        f" ｜ 建议：改挂（align --apply {f2.get('id')} --to <新核心id> --by <owner>）或确认仍成立")
     if rows or realign_p.exists():
         realign_p.parent.mkdir(exist_ok=True)
         realign_p.write_text("\n".join([
             f"# 重对齐清单 · {cfg.name}", "",
-            f"> 生成 {now} · 以下 ok 边指向本次导入后不在表里、已标 deprecated 的核心卡（悬空由关拦下，不算缺失），",
-            "> 但这些「已背书」的边已失去目标——逐条改挂或确认废弃。重跑 import-table 覆盖本文件。", "",
-            *(rows or ["（无：没有 ok 边指向已废弃卡）"]), ""]), encoding="utf-8")
+            f"> 生成 {now} · 以下 ok 边指向本次导入后 removed（已 deprecated）或 reparented（换父）的核心卡，",
+            "> 悬空由关拦下不算缺失，但「已背书」的边需逐条改挂或确认仍成立。重跑 import-table 覆盖本文件。", "",
+            *(rows or ["（无：没有 ok 边指向 removed / reparented 卡）"]), ""]), encoding="utf-8")
     if not rows and realign_p.exists():
         print("  removed 0 张：旧 realign 清单已清")
     return n_new
@@ -409,6 +413,7 @@ def import_table(cfg: Config, xlsx: str, block: str, owner: str, refresh_definit
     existing = {cid: p for cid, (p, _) in prev_scan.items()}
     old_parent = {cid: _cur_parent(f) for cid, (_, f) in prev_scan.items()}
     made = merged = pending = reparented = stale_root = 0
+    reparented_ids: list[str] = []
     for fid, row in ids.items():
         cid = f"F-{fid}"
         t = "BigFeature" if int(str(row.get("层级")).strip()) <= 2 else "SubFeature"
@@ -423,9 +428,10 @@ def import_table(cfg: Config, xlsx: str, block: str, owner: str, refresh_definit
             prev, body = {}, ""
             made += 1
         rels = [r for r in (prev.get("relates_to") or []) if isinstance(r, dict)]
-        # 换父：重导前的现状父存在且 ≠ 本行的父（含变根）。旧边 wrong / 新边待审由 _merge_contains 处理
-        if old and old_parent.get(cid) not in (None, parent):
+        # 换父：重导前的现状父 ≠ 本行的父（含变根与根→子，双向都算；None = 旧根）。旧边 wrong / 新边待审由 _merge_contains 处理
+        if old and old_parent.get(cid) != parent:
             reparented += 1
+            reparented_ids.append(cid)   # 指向它的 ok 边也要进 realign（规格：removed ∪ reparented）
         pending += _merge_contains(rels, parent, row8, owner, now, prev.get("row_sha"))
         f = {
             "id": cid, "type": t, "name": (row.get("功能名称") or "").strip(),
@@ -450,7 +456,7 @@ def import_table(cfg: Config, xlsx: str, block: str, owner: str, refresh_definit
         if old and _norm_sha8(prev.get("row_sha")) != _norm_sha8(row8) \
                 and not any(r.get("rel") == "contains" for r in rels):
             stale_root += 1
-    n_dep_new = _realign_removed(cfg, block, prev_scan, {f"F-{fid}" for fid in ids}, now)
+    n_dep_new = _realign_removed(cfg, block, prev_scan, {f"F-{fid}" for fid in ids}, now, reparented_ids)
     print(f"\nimport-table：新增 {made} · 合并 {merged} · 待审边 {pending} → blocks/{block}/")
     if reparented:
         print(f"⚠ {reparented} 张卡换父 → 待重对齐（旧边 wrong / 新边待审）")
@@ -576,12 +582,14 @@ def activate(cfg: Config, card: str, by: str) -> int:
         if f.get("status") != "draft":
             print(f"✗ {card} status 是 {f.get('status')}，activate 只允许 draft → active")
             return 1
-        # 外围卡（align.ALIGN_REL 里的类型）没有 ok 边就不算「已对齐 + 已背书」——
-        # 实测踩过：批量 activate 把 11 张无对齐边的卡也激活了，等于绕过信任边界 1 进快照。
-        from .align import ALIGN_REL   # align 依赖 review，只能延迟 import
+        # 外围卡（align.ALIGN_REL 里的类型）必须有指向**核心卡**的 ok 边才算「已对齐 + 已背书」——
+        # 实测踩过：批量 activate 把 11 张无对齐边的卡也激活了；指向非核心/废弃目标的 ok 边同样不算对齐。
+        from .align import ALIGN_REL, CoreIndex   # align 依赖 review，只能延迟 import
+        core_ids = set(CoreIndex(cfg).by_id)
         if f.get("type") in ALIGN_REL and not any(
-                isinstance(r, dict) and r.get("review") == "ok" for r in f.get("relates_to", []) or []):
-            print(f"✗ {card} 是外围卡但没有 ok 边（未对齐）→ 先 `knowledger align --apply` + `approve`，再 activate")
+                isinstance(r, dict) and r.get("review") == "ok" and str(r.get("to") or "") in core_ids
+                for r in f.get("relates_to", []) or []):
+            print(f"✗ {card} 是外围卡但没有指向核心卡的 ok 边（未对齐）→ 先 `knowledger align --apply` + `approve`，再 activate")
             return 1
         f["status"] = "active"
         p.write_text(fm.dump(f, body), encoding="utf-8")

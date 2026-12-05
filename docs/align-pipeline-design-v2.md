@@ -129,11 +129,11 @@
 
 ### S4' · agent 侧补齐 + 素材区（0.5–1 天）
 
-- `definition` 进 `extract()` 实体；`recall()` 打分**加权**（名分 ×3 + 定义分），**不要直接拼进 blob**——实测直接拼会让 6 个查询里 2 个的 top-1 换人（同名卡被定义 bigram 挤掉）
+- `definition` 进 `extract()` 实体；`recall()` 打分 = **3×名分 + 定义里未被名字接住的查询词数**（实现纠正了本条初稿的「名分 ×3 + 定义分」纯加法：纯加法会让同名卡的 top-1 被定义 bigram 挤翻，实例实测「系统设置」F-127→F-484；定义的职责是扩大召回，不是在名字打平时替人选），**不要直接拼进 blob**；name_blob 分隔符用非空白（拉丁/数字结尾的名字要可召回）
 - `valid_from` 进产物；`recall` 加 `card_id` 参数（+8 行，精确反查 + 一跳邻居复用现有逻辑）
 - SNAPSHOT：按 contains 树输出，带定义 / 边 / versions / 门禁状态，按一级系统分片（≈250 KB）；**先判门禁再写快照，并清理旧快照**（现在 `build` 快照早于门禁判定写出，`knowledger_build` 不过关仍返回快照路径）
 - 素材区 `raw/material/`：**本轮只做 `cards()` 跳过该目录（1 行）**；独立索引与 MCP 列举/读取推后到素材真正落地（现在是空目录，不给未来的数据建今天的管道）
-- 验收：`recall --id F-<某行>` 返回卡 + 按方向分组的边，数量与夹具一致；素材文件不出现在 SNAPSHOT / recall 里；`recall` 既有 6 个查询的 top-1 不因加定义而改变
+- 验收：`recall --id F-<某行>` 返回卡 + 一跳边（扁平带 direction）与定义与 path，数量与夹具一致；素材文件不出现在 SNAPSHOT / recall 里；`recall` 既有 6 个查询的 top-1 不因加定义而改变
 
 ### S5 · MCP 只读开放（0.5 天 / 2+ 天，两条路）
 
@@ -206,7 +206,7 @@
 - `src/knowledger/core.py`：`check_instance()` L41（关 6 L74；关系名 L70）、`check()` L87（`include_staging=False` L88）、`lint(upstream)` L102、`snapshot()` L138、`add()` L167（写 draft L186）
 - `src/knowledger/config.py`：`TypeSpec` L27-31、`load()` L144（`core: true` 的落点）
 - `src/knowledger/fm.py`：`_scalar()` L53（int 化 L59-60）、`dump()` L64
-- `src/knowledger/mcp_server.py`：13 个工具（7 读 + 6 写）；`move()` L204 / `set_definition()` L225 不校验 owner；`knowledger_build()` L282；`serve()` L285（stdio L292）
+- `src/knowledger/mcp_server.py`：14 个工具（7 读 + 7 写，含 `knowledger_activate`）；`move()` / `set_definition()` 已补 owner 校验（收官复审）；`knowledger_build()`；`serve()`（stdio）
 - `src/knowledger/cli.py`：`approve` 子命令 L124（批量背书要把四个 positional 改成可选）
 
 ---

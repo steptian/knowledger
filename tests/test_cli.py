@@ -278,11 +278,11 @@ def test_versions_field_filters_recall_but_never_hides_unversioned(kb: Path, tmp
     ex = next((kb / "blocks").rglob("EXAMPLE-001.md"))
     v1 = ex.read_text().replace("id: EXAMPLE-001", "id: EXAMPLE-2024").replace("name: 示例功能", "name: 示例功能2024")
     (ex.parent / "EXAMPLE-2024.md").write_text(
-        v1.replace("valid_from: 2026-01-01", "valid_from: 2026-01-01\nversions:\n  - \"2024\"\n  - \"2026\""), encoding="utf-8")
+        v1.replace("valid_from: 2026-01-01", "valid_from: 2026-01-01\nversions:\n  - \"2024\"\n  - \"2026-未生效\""), encoding="utf-8")
     run("build", cwd=kb)
     onto = json.loads((kb / "build" / "ontology.json").read_text())
     by_id = {e["id"]: e for e in onto["entities"]}
-    assert by_id["EXAMPLE-2024"]["versions"] == ["2024", "2026"]
+    assert by_id["EXAMPLE-2024"]["versions"] == ["2024", "2026-未生效"]
     assert "versions" not in by_id["EXAMPLE-001"]   # 老卡不带这个 key，产物不污染
     # recall 带 version：标了且含 → 回；标了但不含 → 滤掉；没标 → 照常回
     from knowledger import compile as C

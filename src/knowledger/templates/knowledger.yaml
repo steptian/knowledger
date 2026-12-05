@@ -26,6 +26,10 @@ section_noise: [概述, 快速配置, 完整示例, 参考文档, 目录]
 # 实例生命周期。deprecated 不会进 snapshot/ 和 build/SNAPSHOT.md。
 status_enum: [active, deprecated, draft]
 
+# 产品版本取值约定（关 1 校验 versions 字段的值域；核心表导入默认取末项）。按你的实际产品线改。
+# ⚠ 卡上已有旧 versions 值的库先迁移再启用，否则关 1 会拦下旧卡。
+versions_enum: [2020, 2024, 2026-未生效]
+
 # 所有实例公共必填。sources 必须是 [{doc, version}] 形式，不能是自由文本。
 common_required: [id, type, name, owner, block, status, sources]
 

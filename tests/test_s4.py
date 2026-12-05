@@ -263,3 +263,41 @@ def test_material_dir_not_in_assets_denominators(kb: Path, tmp_path: Path):
     t = (kb / "build" / "ASSETS.md").read_text(encoding="utf-8")
     assert "素材独有标题ZZ" not in t
     assert "有候选文档 / 文档总数：1/1" in t   # 分母 = manifest 条数（素材不计入）
+
+
+def test_weighted_recall_rule_locked_by_same_name_cards(kb: Path):
+    """加权口径的锁（突变 M8）：三张同名卡，F-484 定义含查询 bigram——纯加法会把 top-1 从
+    id 较小的同名卡翻成带定义那张。此断言红了 = 有人把口径改回纯加法。"""
+    import json
+    from knowledger import compile as C
+    # 直接写卡（add 不写顶层 version，BigFeature required 会拦——残留项）
+    for cid, extra_def in (("F-127", ""), ("F-295", ""), ("F-484", "系统配置与系统参数的初始化说明。")):
+        p = kb / "blocks" / "product" / "bigfeature" / f"{cid}.md"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(fm.dump({"id": cid, "type": "BigFeature", "name": "系统设置", "owner": "张三",
+                              "block": "product", "status": "active", "valid_from": "2026-01-01",
+                              "version": 1, "sources": [{"doc": "EXAMPLE-DOC", "version": 1}],
+                              "relates_to": []}, f"## 定义\n{extra_def or '（一句话说清）'}\n"), encoding="utf-8")
+    p = next((kb / "blocks").rglob("F-484.md"))
+    f, body = fm.read_card(p)
+    p.write_text(fm.dump(f, body.replace("## 定义\n（一句话说清）", "## 定义\n系统配置与系统参数的初始化说明。")), encoding="utf-8")
+    assert run("build", cwd=kb).returncode == 0
+    onto = json.loads((kb / "build" / "ontology.json").read_text(encoding="utf-8"))
+    r = C.recall(onto, "系统设置", limit=3)
+    assert r["hits"][0]["id"] == "F-127", "同名卡 top-1 应按 id 平局取小，不得被定义挤翻"
+
+
+def test_latin_tail_name_is_recallable(kb: Path):
+    """「｜」分隔符修法（复审）：拉丁/数字结尾的名字（智远BI）必须能召回——空格拼接会被
+    bigrams 去空白粘成 bibigfeature。"""
+    import json
+    from knowledger import compile as C
+    p = kb / "blocks" / "product" / "bigfeature" / "F-1164.md"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(fm.dump({"id": "F-1164", "type": "BigFeature", "name": "智远BI", "owner": "张三",
+                          "block": "product", "status": "active", "valid_from": "2026-01-01",
+                          "version": 1, "sources": [{"doc": "EXAMPLE-DOC", "version": 1}],
+                          "relates_to": []}, "## 定义\n智远 BI 模块。\n"), encoding="utf-8")
+    assert run("build", cwd=kb).returncode == 0
+    onto = json.loads((kb / "build" / "ontology.json").read_text(encoding="utf-8"))
+    assert {h["id"] for h in C.recall(onto, "BI", limit=5)["hits"]} == {"F-1164"}

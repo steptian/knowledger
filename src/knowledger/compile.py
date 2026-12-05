@@ -59,12 +59,15 @@ def extract(cfg: Config) -> dict:
         src_rel, src_path = source_of(body, cfg)
         cands = parse_candidates(body) if f.get("type") == "Doc" else []
         m_def = re.search(r"## 定义\s*\n(.*?)(?=\n## |\Z)", body, re.S)
+        definition = m_def.group(1).strip() if m_def else ""
+        if definition in ("（源表未填）", "（一句话说清）"):   # 占位不足以为据：不入词空间，否则 q=源表 一次召 404 张（复审）
+            definition = ""
         entities.append({
             "id": f.get("id"), "type": f.get("type"), "name": f.get("name"), "owner": f.get("owner"),
             "block": f.get("block"), "status": f.get("status"), "sources": f.get("sources", []),
             **_opt("valid_from", f.get("valid_from")),
             **_opt("versions", [str(v) for v in f["versions"]] if f.get("versions") else None),
-            **_opt("definition", m_def.group(1).strip() if m_def else None),
+            **_opt("definition", definition or None),
             "evidence": {"file": str(p.relative_to(cfg.root)), "symbol": f"{f.get('type')}:{f.get('id')}",
                          "src": src_rel,
                          "src_sha": hashlib.sha256(src_path.read_bytes()).hexdigest()[:12] if src_path else None},
@@ -231,7 +234,9 @@ def recall(onto: dict, query: str, limit: int = 8, version: str | None = None,
                 continue
             if version and e.get("versions") and version not in e["versions"]:
                 continue
-            name_blob = " ".join([e["name"] or "", e["type"] or "", " ".join(e["glossary_hits"]),
+            # 分隔符用非空白（「｜」）：bigrams() 先去空白再滑窗，空格拼接会让「智远BI BigFeature」粘成
+            # bibigfeature，拉丁/数字结尾的名字（实例 4 张）永远召不回（复审）
+            name_blob = "｜".join([e["name"] or "", e["type"] or "", " ".join(e["glossary_hits"]),
                                   " ".join(c["title"] for c in e["candidates"])])
             nt = qt & terms(name_blob)
             # 定义只补名字没接住的查询词，不与名字竞争排序。为什么不用纯加法（名分×3 + 定义分）：
@@ -249,6 +254,7 @@ def recall(onto: dict, query: str, limit: int = 8, version: str | None = None,
         "query": query, "rewritten": q if q != query else None, **_opt("version", version),
         "note": "以下是材料（advisory），不是硬规则；用不用怎么用交给模型判断。",
         "hits": [{"id": e["id"], "type": e["type"], "name": e["name"], "owner": e["owner"], "block": e["block"],
+                  "status": e["status"],   # agent 要分得清 draft（未背书）与 active（复审）
                   "src": e["evidence"]["src"], "candidates": [c["title"] for c in e["candidates"][:12]],
                   "path": contains_path(onto, e["id"]),
                   **_opt("definition", (e.get("definition") or "")[:200] or None),
@@ -285,8 +291,14 @@ def _snap_card_lines(e: dict, depth: int, ok_edges: dict[str, list[dict]], by_na
                 other, arrow = str(ed.get("to") or ed["other"]), ("←" if ed["direction"] == "in" else "→")
             else:                         # 我在另一端
                 other, arrow = str(ed["from"]), ("→" if ed["direction"] == "in" else "←")
+            # 边指向 deprecated/不存在目标的 → 不进快照（无名字裸 id 会被误读；复审）。
+            # 只看边的目标端（to），不看显示的另一端——draft 源卡已审 ok 的边标签照留（卡本体不进，S4' 已锁行为）。
+            target = str(ed.get("to") or ed["other"])
+            if target not in by_name:
+                continue
             parts.append(f"{ed['rel']} {arrow} {other}{by_name.get(other, '')}")
-        lines.append(f"{ind}  - 边：{' · '.join(parts)}")
+        if parts:
+            lines.append(f"{ind}  - 边：{' · '.join(parts)}")
     return lines
 
 

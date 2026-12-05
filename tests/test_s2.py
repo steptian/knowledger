@@ -359,7 +359,7 @@ def test_activate_refuses_peripheral_card_without_ok_edge(kb: Path, tmp_path: Pa
     assert run("align", cwd=kb).returncode == 0
     noprop = card_id_of(kb, "医药代表新规落地：真正被改的不是话术")      # 无提议卡
     r = run("activate", noprop, "--by", "Rita", cwd=kb)
-    assert r.returncode == 1 and "没有 ok 边" in r.stdout, r.stdout
+    assert r.returncode == 1 and "没有指向核心卡的 ok 边" in r.stdout, r.stdout
     amb = card_id_of(kb, "系统A的两个列表查询")
     to = sorted(x["to"] for x in proposals(kb)["proposals"][amb])[0]
     assert run("align", "--apply", amb, "--to", to, "--by", "Rita", cwd=kb).returncode == 0

@@ -33,7 +33,7 @@ knowledger 用一条流水线把两端焊住：进不要求先建 schema，出�
 - **最小单元人审。** 一条边 `A --rel--> B`，两端定义和源文出现行并排给你 → `ok` 或 `wrong`。没人「审批一个本体」。
 - **权限 = 真名。** 所有写操作 `by` 必须是该块 owner（同一张表管 CLI 和 MCP）；Agent 自报名直接被拒并附提示。prompt 注入式越权在数据模型这一层就卡死。
 - **载体中立。** markdown + frontmatter + git；产物全部可重建；AI 只挂 `build/SNAPSHOT.md`，永不直接读卡片。
-- **Agent 能跑完整审核动线。** 13 个 MCP 工具与 CLI 一一对应：`knowledger_status` → 列证据 → 问人 → `knowledger_approve` → `knowledger_check` → `knowledger_build`。
+- **Agent 能跑完整审核动线。** 14 个 MCP 工具与 CLI 一一对应：`knowledger_status` → 列证据 → 问人 → `knowledger_approve` / `knowledger_activate` → `knowledger_check` → `knowledger_build`。
 - **待办总览页。** `knowledger open` 打开即是：待认领 / 需 OCR / 待审边，每项附可复制的 Agent 指令。图只看不改（编辑走表单，WebVOWL 用户研究的结论）。
 - **影响半径，不是「有待办」。** 源文档一改，`drift` 直接点名波及哪些卡、哪些已审边、该找谁重审——无主的卡也不会从待办里消失。读不了的卡/产物只降级不中断，但一定说出来。
 - **verify 说清证明了什么。** 零问题时逐条列出「边 → 审阅人 · 日期 · 源 sha」，并声明边界：它核对了产物与当前卡片一致、源没漂移；不证明事实本身为真，也不越权替关 1/3/6 背书。卡改了没重 build → 报「过期」而不是放行。

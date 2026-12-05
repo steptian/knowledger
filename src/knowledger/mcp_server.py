@@ -218,7 +218,13 @@ def knowledger_move(card: str, new_parent: str, by: str) -> str:
     for p, f, body in ingest.iter_cards(c, include_staging=True):
         if f.get("id") != card:
             continue
+        blk = c.blocks.get(str(f.get("block") or ""))
+        owners = (blk.owners if blk else None) or []
+        if by not in owners:   # 与 approve/claim/activate 同表：写面不校验 owner = 任意 by 可翻人审戳（v2 §5 借鉴 1 的必修项）
+            return _err(f"{by} 不是 {f.get('block')} 块的 owner，无权改层级（该块 owners: {owners}）。by 必须是真人口述的 owner 名字。")
         rels = f.get("relates_to", []) or []
+        if not isinstance(rels, list):
+            rels = []   # fm 对 `k: []` 回读是 "[]" 字符串；空表 append 会炸（复审）
         old = [r for r in rels if isinstance(r, dict) and r.get("rel") == "contains"]
         for r in old:
             r["review"], r["review_by"] = "wrong", by
@@ -245,6 +251,10 @@ def knowledger_set_definition(card: str, definition: str, by: str) -> str:
     for p, f, body in ingest.iter_cards(c, include_staging=True):
         if f.get("id") != card:
             continue
+        blk = c.blocks.get(str(f.get("block") or ""))
+        owners = (blk.owners if blk else None) or []
+        if by not in owners:   # 同 move：写面必须校验 owner，否则任意 by 可改定义署名
+            return _err(f"{by} 不是 {f.get('block')} 块的 owner，无权改定义（该块 owners: {owners}）。by 必须是真人口述的 owner 名字。")
         if "## 定义" in body:
             body = re.sub(r"(## 定义\s*\n)(.*?)(?=\n## |\Z)", lambda m: m.group(1) + definition + "\n", body, count=1, flags=re.S)
         else:
@@ -274,6 +284,21 @@ def knowledger_add_card(type: str, id: str, name: str, block: str, owner: str, d
     with redirect_stdout(buf):
         rc = core.add(cfg(), type_=type, id_=id, name=name, owner=owner, block=block, doc=doc, ver="1")
     return _ok(card=id, path=buf.getvalue().strip()) if rc == 0 else _err(buf.getvalue().strip())
+
+
+@mcp.tool()
+def knowledger_activate(card: str, by: str) -> str:
+    """把外围卡 status 从 draft 置为 active（显式背书）。权限 = 块 owner；外围卡必须有指向核心卡的 ok 边。
+
+    Args:
+        card: 卡 id。
+        by: 操作人姓名（须是该块 owner，真人口述）。
+    """
+    try:
+        rc = review.activate(cfg(), card, by)
+    except review.ReviewDenied as e:
+        return _err(str(e))
+    return _ok(card=card, activated=(rc == 0))
 
 
 @mcp.tool()

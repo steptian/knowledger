@@ -50,6 +50,8 @@ def make_kb(tmp_path: Path, versions_enum: bool = False, name: str = "kb") -> Pa
                   "relations: [contains, applies_to, about]")
     if versions_enum:
         t += VERSIONS_ENUM_LINE
+    else:   # 模板现在自带 versions_enum（Sol#3）：本夹具默认维持「无枚举」口径，显式传 True 才配
+        t = t.replace("\nversions_enum: [2020, 2024, 2026-未生效]", "")
     y.write_text(t, encoding="utf-8")
     return root
 
@@ -201,7 +203,7 @@ def test_removed_core_row_deprecates_card_and_writes_realign(kb: Path, tmp_path:
     # 600 行回归新表：removed 0 → 旧 realign 清单清空（F-600 的 deprecated 不会复活，合并写保留 status）
     out = import_core(kb, tmp_path, rows=ROWS1, approve=False)
     assert "旧 realign 清单已清" in out
-    assert "（无：没有 ok 边指向已废弃卡）" in (kb / "ontology" / "realign.md").read_text(encoding="utf-8")
+    assert "（无：没有 ok 边指向 removed / reparented 卡）" in (kb / "ontology" / "realign.md").read_text(encoding="utf-8")
     f600, _ = fm.read_card(f600_path)
     assert f600["status"] == "deprecated"
 
@@ -287,3 +289,35 @@ def test_reparented_core_row_prints_and_marks_edges(kb: Path, tmp_path: Path):
     new = next(r for r in contains if r.get("from") == "F-600")
     assert old["review"] == "wrong" and "review_note" in old
     assert "review" not in new                                        # 新边待审
+
+
+def test_reimport_does_not_deprecate_handmade_core_card(kb: Path, tmp_path: Path):
+    """手工核心卡（knowledger add 建的，无 row_sha）不归表管：任何一次重导不得误标 deprecated。
+    复审实测：BF-001/SF-001 两次复现误伤。"""
+    import_core(kb, tmp_path)
+    p = kb / "blocks" / "product" / "bigfeature" / "BF-001.md"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(fm.dump({"id": "BF-001", "type": "BigFeature", "name": "手工核心", "owner": "张三",
+                          "block": "product", "status": "active", "valid_from": "2026-01-01",
+                          "version": 1, "sources": [{"doc": "EXAMPLE-DOC", "version": 1}],
+                          "relates_to": []}, "## 定义\n人手写的核心卡。\n"), encoding="utf-8")
+    import_core(kb, tmp_path, approve=True)   # 原表原样重导
+    f, _ = fm.read_card(p)
+    assert f["status"] == "active", "手工核心卡被重导误标 deprecated"
+
+
+def test_realign_includes_reparented_ok_edges(kb: Path, tmp_path: Path):
+    """换父（reparented）的卡：指向它的 ok 边也进 realign.md（规格：removed ∪ reparented）。"""
+    import_core(kb, tmp_path)
+    m = make_material(tmp_path, with_liuxiang=True)
+    run("align", "--material", str(m), cwd=kb)
+    run("align", cwd=kb)
+    m5 = card_id_of(kb, "流向管理数据清洗实操")
+    assert run("align", "--apply", m5, "--to", "F-600", "--by", "Rita", cwd=kb).returncode == 0
+    assert run("approve", m5, "about", "F-600", "ok", "--by", "Rita", cwd=kb).returncode == 0
+    # 600 换父：父从 100 改到 200
+    rows = [list(r) for r in ROWS1]
+    rows[3][1] = "200"   # 600 行的父级ID
+    import_core(kb, tmp_path, rows=rows, approve=True)
+    realign = (kb / "ontology" / "realign.md").read_text(encoding="utf-8")
+    assert m5 in realign and "F-600" in realign and "换父" in realign

@@ -131,7 +131,8 @@ class CoreIndex:
         cards = []
         for _, f, b in iter_cards(cfg, include_staging=False):
             spec = cfg.types.get(str(f.get("type") or ""))
-            if f.get("id") and spec is not None and spec.core:
+            # deprecated 核心卡不算对齐目标：人工改挂挂到废弃卡、unplaced 把指向废弃卡的 ok 边当已归位，都是错（复审）
+            if f.get("id") and spec is not None and spec.core and f.get("status") not in ("deprecated", "已废弃"):
                 cards.append((f, b))
         self.by_id: dict[str, dict] = {str(f["id"]): f for f, _ in cards}
         self.by_name: dict[str, list[dict]] = defaultdict(list)
@@ -319,8 +320,8 @@ def propose(cfg: Config) -> tuple[dict, list, int]:
         plist = [{**pr, "path": idx.path[pr["to"]], "def": idx.def_of[pr["to"]],
                   "dep_sha": _dep_sha(f, str(idx.by_id[pr["to"]].get("name", "")))}
                  for pr in idx.propose(text, alias2std)]
-        if not first_run and not placed and not prev_props.get(cid) \
-                and any(not pr.get("weak") for pr in plist):
+        if not first_run and not placed and not any(not pr.get("weak") for pr in prev_props.get(cid) or []) \
+                and any(not pr.get("weak") for pr in plist):   # weak→强也算跃迁：weak-only 的卡（待归位里占 2 张）拿不到信号就不公平
             for pr in plist:
                 if not pr.get("weak"):
                     pr["new"] = True

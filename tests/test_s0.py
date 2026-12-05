@@ -352,6 +352,8 @@ def test_enum_prefix_zero_false_positives_on_instance_titles():
             continue
         if p.name.endswith((".docx.md", ".xlsx.md", ".doc.md", ".pdf.md")):
             continue
+        if p.relative_to(_INSTANCE / "raw").parts[0] == "material":
+            continue   # 素材区不进分母（与 cards/doc_files 同口径；S2' 落素材后 283→343 的差全在这里，2026-12-05 补）
         titles += [m.group(1).strip() for ln in p.read_text(encoding="utf-8", errors="ignore").splitlines()
                    if (m := h3.match(ln))]
     stripped = [ENUM_PREFIX.sub("", t, count=1) for t in titles]

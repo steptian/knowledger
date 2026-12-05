@@ -509,6 +509,13 @@ def activate(cfg: Config, card: str, by: str) -> int:
         if f.get("status") != "draft":
             print(f"✗ {card} status 是 {f.get('status')}，activate 只允许 draft → active")
             return 1
+        # 外围卡（align.ALIGN_REL 里的类型）没有 ok 边就不算「已对齐 + 已背书」——
+        # 实测踩过：批量 activate 把 11 张无对齐边的卡也激活了，等于绕过信任边界 1 进快照。
+        from .align import ALIGN_REL   # align 依赖 review，只能延迟 import
+        if f.get("type") in ALIGN_REL and not any(
+                isinstance(r, dict) and r.get("review") == "ok" for r in f.get("relates_to", []) or []):
+            print(f"✗ {card} 是外围卡但没有 ok 边（未对齐）→ 先 `knowledger align --apply` + `approve`，再 activate")
+            return 1
         f["status"] = "active"
         p.write_text(fm.dump(f, body), encoding="utf-8")
         pending = [r for r in f.get("relates_to", []) or []

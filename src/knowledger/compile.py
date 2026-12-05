@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import shutil
 from datetime import datetime
 from pathlib import Path
 
@@ -50,15 +51,20 @@ def _opt(key: str, val) -> dict:
 def extract(cfg: Config) -> dict:
     grow, aliases = load_glossary(cfg)
     entities, edges = [], []
+    n_dep = 0   # deprecated 张数：extract 把它们剔出实体集，快照的「排除 N 张」从这里拿数
     for p, f, body in iter_cards(cfg, include_staging=True):
         if f.get("status") in ("deprecated", "已废弃"):
+            n_dep += 1
             continue
         src_rel, src_path = source_of(body, cfg)
         cands = parse_candidates(body) if f.get("type") == "Doc" else []
+        m_def = re.search(r"## 定义\s*\n(.*?)(?=\n## |\Z)", body, re.S)
         entities.append({
             "id": f.get("id"), "type": f.get("type"), "name": f.get("name"), "owner": f.get("owner"),
             "block": f.get("block"), "status": f.get("status"), "sources": f.get("sources", []),
+            **_opt("valid_from", f.get("valid_from")),
             **_opt("versions", [str(v) for v in f["versions"]] if f.get("versions") else None),
+            **_opt("definition", m_def.group(1).strip() if m_def else None),
             "evidence": {"file": str(p.relative_to(cfg.root)), "symbol": f"{f.get('type')}:{f.get('id')}",
                          "src": src_rel,
                          "src_sha": hashlib.sha256(src_path.read_bytes()).hexdigest()[:12] if src_path else None},
@@ -89,7 +95,8 @@ def extract(cfg: Config) -> dict:
     return {
         "meta": {"name": cfg.name, "generated_at": datetime.now().isoformat(timespec="seconds"),
                  "method": "extract/check/recall, ported from personal-growth ontology.py",
-                 "cards": len(entities), "edges": len(edges), "rewrite_terms": len(rewrite)},
+                 "cards": len(entities), "edges": len(edges), "rewrite_terms": len(rewrite),
+                 "deprecated": n_dep},
         "entities": entities, "edges": edges, "glossary": grow, "rewrite": rewrite,
         "types": {n: {"block": t.block} for n, t in cfg.types.items()},
         "relations": cfg.relations,
@@ -179,26 +186,63 @@ def check(onto: dict, cfg: Config, fresh: dict | None = None) -> list[str]:
 
 
 # ---------- recall ----------
-def recall(onto: dict, query: str, limit: int = 8, version: str | None = None) -> dict:
-    """version 给了就只回「标了且含该版本」的卡；没标 versions 的卡照常回（没标 ≠ 不适用）。"""
+def contains_path(onto: dict, card_id: str) -> str:
+    """卡 → 根的层级路径：沿 contains 边向上走，倒序用 " / " 连（根在前、自己在后）。
+    放 compile 不 import align（避免循环依赖）；口径与 align.CoreIndex.path 一致。"""
+    by_id = {str(e["id"]): e for e in onto["entities"]}
+    cid = str(card_id)
+    parent: dict[str, str] = {}
+    for ed in onto["edges"]:
+        if ed["rel"] == "contains" and ed["direction"] == "in":
+            parent[str(ed["from"])] = str(ed["other"])
+    own = str(by_id.get(cid, {}).get("name", ""))
+    chain, seen, cur = [], {cid}, parent.get(cid)
+    while cur and cur in by_id and cur not in seen:
+        seen.add(cur)
+        chain.append(str(by_id[cur].get("name", "")))
+        cur = parent.get(cur)
+    if cur and cur in seen:
+        chain = []   # 走进了环（move 造环，复审 Q5）：链条不成立，只回自己
+    chain = [a for a in dict.fromkeys(chain) if a != own]   # 父子同名在真实表存在（复审实测），去掉退化段
+    return " / ".join([*reversed(chain), own])
+
+
+def recall(onto: dict, query: str, limit: int = 8, version: str | None = None,
+           card_id: str | None = None) -> dict:
+    """version 给了就只回「标了且含该版本」的卡；没标 versions 的卡照常回（没标 ≠ 不适用）。
+    card_id 给了就精确反查该卡（跳过打分；找不到则 hits 空、note 明示），与 query 二选一（CLI 强制）。
+    打分 = 名分 ×3 + 定义分，两块分别求交再加权——定义不拼进 blob：实测拼接会让同名卡被定义 bigram 挤掉 top-1（复审 Q5）。"""
     q = query
     for alias in sorted(onto["rewrite"], key=len, reverse=True):
         if alias in q:
             q = q.replace(alias, onto["rewrite"][alias])
     qt = terms(q)
-    scored = []
-    for e in onto["entities"]:
-        if e["status"] in ("deprecated", "已废弃"):
-            continue
-        if version and e.get("versions") and version not in e["versions"]:
-            continue
-        blob = " ".join([e["name"] or "", e["type"] or "", " ".join(e["glossary_hits"]),
-                         " ".join(c["title"] for c in e["candidates"])])
-        s = len(qt & terms(blob))
-        if s:
-            scored.append((s, e["id"], e))
-    scored.sort(key=lambda x: (-x[0], x[1]))
-    hits = [e for _, _, e in scored[:limit]]
+    pinned = next((e for e in onto["entities"] if str(e["id"]) == str(card_id)), None) if card_id else None
+    if card_id and pinned is None:
+        return {"query": query, "rewritten": q if q != query else None, **_opt("version", version),
+                "note": f"card_id {card_id} 不在实体集（不存在或已 deprecated）。",
+                "hits": [], "edges": []}
+    if pinned is not None:
+        hits = [pinned]
+    else:
+        scored = []
+        for e in onto["entities"]:
+            if e["status"] in ("deprecated", "已废弃"):
+                continue
+            if version and e.get("versions") and version not in e["versions"]:
+                continue
+            name_blob = " ".join([e["name"] or "", e["type"] or "", " ".join(e["glossary_hits"]),
+                                  " ".join(c["title"] for c in e["candidates"])])
+            nt = qt & terms(name_blob)
+            # 定义只补名字没接住的查询词，不与名字竞争排序。为什么不用纯加法（名分×3 + 定义分）：
+            # 同名卡名分打平时，任何正的定义分都会被其中一张的真定义挤翻 id 平局——实例实测
+            # 「系统设置」top-1 由 F-127 翻成 F-484（其定义含「系统配置」等查询 bigram），硬验收 6/6 不变被破
+            dt = (qt & terms(e.get("definition") or "")) - nt
+            s = 3 * len(nt) + len(dt)
+            if s:
+                scored.append((s, e["id"], e))
+        scored.sort(key=lambda x: (-x[0], x[1]))
+        hits = [e for _, _, e in scored[:limit]]
     ids = {e["id"] for e in hits}
     nbrs = [ed for ed in onto["edges"] if ed["from"] in ids or ed["other"] in ids]
     return {
@@ -206,32 +250,122 @@ def recall(onto: dict, query: str, limit: int = 8, version: str | None = None) -
         "note": "以下是材料（advisory），不是硬规则；用不用怎么用交给模型判断。",
         "hits": [{"id": e["id"], "type": e["type"], "name": e["name"], "owner": e["owner"], "block": e["block"],
                   "src": e["evidence"]["src"], "candidates": [c["title"] for c in e["candidates"][:12]],
+                  "path": contains_path(onto, e["id"]),
+                  **_opt("definition", (e.get("definition") or "")[:200] or None),
                   **_opt("versions", e.get("versions"))} for e in hits],
         "edges": nbrs,
     }
 
 
 # ---------- snapshot ----------
+def _drop_snapshot(cfg: Config) -> None:
+    """门禁不过 → 删旧快照（索引 + 分片）：否则 agent 会拿上一关的快照当现状（复审 Q5 ②）。"""
+    (cfg.build / "SNAPSHOT.md").unlink(missing_ok=True)
+    shutil.rmtree(cfg.build / "snapshot", ignore_errors=True)
+
+
+def _snap_card_lines(e: dict, depth: int, ok_edges: dict[str, list[dict]], by_name: dict[str, str]) -> list[str]:
+    """一张卡的快照行：嵌套列表项 + 定义 + ok 边。contains 父边不重写——树本身就是它。
+    边箭头按「我在哪端」翻转：声明卡上 out 是 →，另一端上同一个 out 边是 ←。"""
+    cid = str(e["id"])
+    ind = "  " * depth
+    meta = f"{e['type']} · {e['status']} · owner {e['owner']}"
+    if e.get("versions"):
+        meta += f" · versions {'/'.join(e['versions'])}"
+    lines = [f"{ind}- `{e['id']}` **{e['name']}** — {meta}"]
+    dl = [ln.strip() for ln in (e.get("definition") or "").splitlines() if ln.strip()]
+    if dl:
+        lines.append(f"{ind}  - 定义：{dl[0]}")
+        lines += [f"{ind}    {ln}" for ln in dl[1:]]
+    eds = ok_edges.get(cid, [])
+    if eds:
+        parts = []
+        for ed in eds:
+            if str(ed["from"]) == cid:   # 我是声明方：in = 我属于对方，out = 我指向对方
+                other, arrow = str(ed.get("to") or ed["other"]), ("←" if ed["direction"] == "in" else "→")
+            else:                         # 我在另一端
+                other, arrow = str(ed["from"]), ("→" if ed["direction"] == "in" else "←")
+            parts.append(f"{ed['rel']} {arrow} {other}{by_name.get(other, '')}")
+        lines.append(f"{ind}  - 边：{' · '.join(parts)}")
+    return lines
+
+
 def write_snapshot(cfg: Config, onto: dict) -> Path:
+    """AI 只读快照（v2 §2 信任边界 1：draft / deprecated 不进「已背书」区）。
+    SNAPSHOT.md 只留索引（每根一行），分片 build/snapshot/<根id>.md 按 contains 树一片；
+    无 contains 边的孤儿卡与成环卡归 _misc.md。定义全文进分片（≈250 KB，agent 按需取）。"""
     cfg.build.mkdir(exist_ok=True)
+    ents = [e for e in onto["entities"] if e["status"] not in ("draft", "deprecated", "已废弃")]
+    n_draft = sum(1 for e in onto["entities"] if e["status"] == "draft")
+    n_dep = int(onto["meta"].get("deprecated", 0))
+    by_id = {str(e["id"]): e for e in ents}
+    by_name = {cid: f" {e['name']}" for cid, e in by_id.items()}
+    ok_edges: dict[str, list[dict]] = {}
+    for ed in onto["edges"]:
+        if (ed.get("review") or {}).get("verdict") != "ok" or ed["rel"] == "contains":
+            continue   # contains 由树本身表达，不重写一遍；非 ok 边不进已背书区
+        ok_edges.setdefault(str(ed["from"]), []).append(ed)
+        ok_edges.setdefault(str(ed["other"]), []).append(ed)
+    children: dict[str, list[str]] = {}
+    child_of: dict[str, str] = {}
+    for ed in onto["edges"]:
+        if ed["rel"] == "contains" and ed["direction"] == "in" \
+                and str(ed["other"]) in by_id and str(ed["from"]) in by_id and ed["other"] != ed["from"]:
+            children.setdefault(str(ed["other"]), []).append(str(ed["from"]))
+            child_of[str(ed["from"])] = str(ed["other"])
+    ts = onto["meta"]["generated_at"]
+    walked: set[str] = set()
+
+    def _emit(root: str) -> tuple[list[str], int]:
+        out: list[str] = []
+        count = 0
+
+        def walk(cid: str, depth: int) -> None:
+            nonlocal count
+            if cid in walked:
+                return   # 双 contains 边 / move 造环时只算一次（复审 Q5：需 visited 集）
+            walked.add(cid)
+            count += 1
+            out.extend(_snap_card_lines(by_id[cid], depth, ok_edges, by_name))
+            for ch in sorted(set(children.get(cid, [])), key=lambda c: (by_id[c]["name"], c)):
+                walk(ch, depth + 1)
+
+        walk(root, 0)
+        return out, count
+
+    roots = sorted((cid for cid in by_id if cid not in child_of), key=lambda c: c)
+    shards = []
+    for root in roots:
+        if not children.get(root):
+            continue   # 无子节点的根 = 孤儿卡，归 _misc
+        lines, n = _emit(root)
+        rel = f"snapshot/{root}.md"
+        (cfg.build / "snapshot").mkdir(exist_ok=True)
+        (cfg.build / rel).write_text("\n".join([
+            f"# 快照分片 · {root} {by_id[root]['name']}（{n} 卡）", "",
+            f"> 生成 {ts} · 门禁全过 · draft/deprecated 已排除 · 边只带人审 ok 的 · 别把这文件当规则", "",
+            *lines, ""]), encoding="utf-8")
+        shards.append((root, by_id[root]["name"], by_id[root]["type"], rel))
+    misc = sorted((cid for cid in by_id if cid not in walked),
+                  key=lambda c: (by_id[c]["block"], by_id[c]["type"], c))   # 孤儿卡 + 环上卡
+    misc_lines: list[str] = []
+    for cid in misc:
+        misc_lines.extend(_snap_card_lines(by_id[cid], 0, ok_edges, by_name))
+        misc_lines.append("")
+    (cfg.build / "snapshot").mkdir(exist_ok=True)
+    (cfg.build / "snapshot" / "_misc.md").write_text("\n".join([
+        f"# 快照分片 · 无 contains 边的卡（{len(misc)} 张）", "",
+        f"> 生成 {ts} · 门禁全过 · draft/deprecated 已排除 · 别把这文件当规则", "",
+        *misc_lines]), encoding="utf-8")
+    idx = [f"# {cfg.name} · AI 只读快照", "",
+           f"> 生成 {ts} · 快照 {len(ents)} 张（排除 draft {n_draft} / deprecated {n_dep}）"
+           f" · 每个一级系统一片，整库太大别整读 · 别把这文件当规则", "",
+           "| 根 | 名称 | 类型 | 分片 |", "|---|---|---|---|"]
+    idx += [f"| `{r}` | {n} | {t} | [{rel}]({rel}) |" for r, n, t, rel in shards]
+    if misc:
+        idx += ["", f"无 contains 边 / 成环的卡 {len(misc)} 张 → [snapshot/_misc.md](snapshot/_misc.md)"]
     out = cfg.build / "SNAPSHOT.md"
-    lines = [f"# {cfg.name} · AI 只读快照", "",
-             f"> 生成 {onto['meta']['generated_at']} · {onto['meta']['cards']} 张卡 · deprecated 已排除 · 别把这文件当规则", ""]
-    for blk in cfg.blocks:
-        grp = [e for e in onto["entities"] if e["block"] == blk and e["status"] not in ("deprecated", "已废弃")]
-        if not grp:
-            continue
-        lines += [f"## {blk}（{len(grp)}）", ""]
-        for e in grp:
-            lines.append(f"### {e['type']} {e['id']} · {e['name']}")
-            lines.append(f"owner {e['owner']} · status {e['status']} · 源 `{e['evidence']['src']}`")
-            if e["glossary_hits"]:
-                lines.append(f"术语：{'、'.join(e['glossary_hits'])}")
-            for c in e["candidates"][:15]:
-                tag = f"`{c['method']} {c['path']}` " if c["kind"] == "api" else ""
-                lines.append(f"- {tag}{c['title']}")
-            lines.append("")
-    out.write_text("\n".join(lines), encoding="utf-8")
+    out.write_text("\n".join(idx) + "\n", encoding="utf-8")
     return out
 
 
@@ -304,7 +438,6 @@ def build(cfg: Config) -> int:
     write_html(cfg)
     from .review_html import write_review_html
     write_review_html(cfg)   # graph.html 有「候选审核 →」链接，build 时一并生成免 404
-    snap = write_snapshot(cfg, onto)
     # 关 1/3/6 与 `knowledger check` 读同一张表。产物照常写出（图要能看待审项），不过关就非零退出
     probs = check(onto, cfg) + [
         f"{p.relative_to(cfg.root)}: {e}"
@@ -313,10 +446,17 @@ def build(cfg: Config) -> int:
     for p in probs:
         print(f"  ✗ {p}")
     m = onto["meta"]
-    print(f"build：{m['cards']} 张卡 → {m['edges']} 条边 → {m['rewrite_terms']} 个 rewrite 词；{len(probs)} 个问题 → {snap.relative_to(cfg.root)}")
     if probs:
+        # 先判门禁再写快照（v2 §4 S4'）：不过关不写新快照，旧快照也删——agent 不能拿上一关的快照当现状
+        _drop_snapshot(cfg)
+        print(f"build：{m['cards']} 张卡 → {m['edges']} 条边 → {m['rewrite_terms']} 个 rewrite 词；{len(probs)} 个问题 → 快照未写，旧快照已删")
         print("  产物已写出但未过关（清单见上）：处理后 `knowledger check` → `knowledger build`")
-    return 1 if probs else 0
+        return 1
+    snap = write_snapshot(cfg, onto)
+    n_draft = sum(1 for e in onto["entities"] if e["status"] == "draft")
+    print(f"build：{m['cards']} 张卡 → {m['edges']} 条边 → {m['rewrite_terms']} 个 rewrite 词；{len(probs)} 个问题")
+    print(f"快照 {len(onto['entities']) - n_draft} 张（排除 draft {n_draft} / deprecated {m['deprecated']}）→ {snap.relative_to(cfg.root)}（索引，分片在 build/snapshot/）")
+    return 0
 
 
 def check_cmd(cfg: Config) -> int:
@@ -463,13 +603,13 @@ def review_data(cfg: Config) -> dict:
                      "sec": sum(1 for c in cards for x in c["candidates"] if x["mark"] == "§")}}
 
 
-def recall_cmd(cfg: Config, query: str) -> int:
+def recall_cmd(cfg: Config, query: str, card_id: str | None = None) -> int:
     p = cfg.build / "ontology.json"
     if not p.exists():
         print("先 `knowledger build`")
         return 1
     onto = _read_json(p, cfg.root)
-    print(json.dumps(recall(onto, query), ensure_ascii=False, indent=1))
+    print(json.dumps(recall(onto, query, card_id=card_id), ensure_ascii=False, indent=1))
     return 0
 
 

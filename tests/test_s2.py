@@ -348,3 +348,21 @@ def test_align_cli_lists_pending_and_no_proposal(kb: Path, tmp_path: Path):
     assert "外围 4 张" in r.stdout and "无提议" in r.stdout and "name 0.9" in r.stdout, r.stdout
     assert "竞品选型稿" not in r.stdout, "Competitor 本轮不对齐，不进提议清单（避免误守它有提议）"
     assert "align --apply" in r.stdout, "清单尾部给落边指引"
+
+
+def test_activate_refuses_peripheral_card_without_ok_edge(kb: Path, tmp_path: Path):
+    """外围卡没有 ok 边不得 activate——实测踩过：批量 activate 把 11 张无对齐边的卡激活了，
+    等于绕过信任边界 1 进快照。有 ok 边的照常放行。"""
+    import_core(kb, tmp_path)
+    m = make_material(tmp_path)
+    assert run("align", "--material", str(m), cwd=kb).returncode == 0
+    assert run("align", cwd=kb).returncode == 0
+    noprop = card_id_of(kb, "医药代表新规落地：真正被改的不是话术")      # 无提议卡
+    r = run("activate", noprop, "--by", "Rita", cwd=kb)
+    assert r.returncode == 1 and "没有 ok 边" in r.stdout, r.stdout
+    amb = card_id_of(kb, "系统A的两个列表查询")
+    to = sorted(x["to"] for x in proposals(kb)["proposals"][amb])[0]
+    assert run("align", "--apply", amb, "--to", to, "--by", "Rita", cwd=kb).returncode == 0
+    assert run("activate", amb, "--by", "Rita", cwd=kb).returncode == 1, "待审边 ≠ 已背书"
+    assert run("approve", amb, "about", to, "ok", "--by", "Rita", cwd=kb).returncode == 0
+    assert run("activate", amb, "--by", "Rita", cwd=kb).returncode == 0

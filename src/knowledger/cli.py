@@ -65,6 +65,13 @@ def _approve(a) -> int:
     return review.approve(load_cfg(), a.card, a.rel, a.other, a.verdict, a.note or a.note_kw, a.by)
 
 
+def _recall(a) -> int:
+    if bool(a.query) == bool(a.card_id):
+        print("✗ recall 的 query 与 --id 二选一：精确反查 `knowledger recall --id F-xxx`；关键词召回传 query")
+        return 1
+    return C.recall_cmd(load_cfg(), a.query or "", a.card_id)
+
+
 def _serve(_) -> int:
     try:
         from .mcp_server import serve
@@ -115,9 +122,10 @@ def main(argv: list[str] | None = None) -> int:
     sp.add_parser("build", help="编译：本体产物 + AI 快照 + rewrite 词典 → build/").set_defaults(
         fn=lambda x: C.build(load_cfg()))
     sp.add_parser("verify", help="编译三道关：格式 / 指纹 / 回溯").set_defaults(fn=lambda x: C.check_cmd(load_cfg()))
-    q = sp.add_parser("recall", help="召回材料包（advisory）")
-    q.add_argument("query")
-    q.set_defaults(fn=lambda x: C.recall_cmd(load_cfg(), x.query))
+    q = sp.add_parser("recall", help="召回材料包（advisory）；--id 精确反查一张卡")
+    q.add_argument("query", nargs="?", default=None)
+    q.add_argument("--id", dest="card_id", help="卡 id，如 F-124：返回该卡 + 定义 + 层级路径 + 一跳邻居边")
+    q.set_defaults(fn=_recall)
     sp.add_parser("drift", help="哪些源文档变了 → 待重审").set_defaults(fn=lambda x: C.drift(load_cfg()))
     sp.add_parser("assets", help="生成资产台账 → build/ASSETS.md（聚合/完整性/覆盖度矩阵，人看）").set_defaults(
         fn=lambda a: assets.run(load_cfg()))

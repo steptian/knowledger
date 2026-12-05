@@ -65,18 +65,20 @@ def knowledger_status() -> str:
 
 
 @mcp.tool()
-def knowledger_recall(query: str, limit: int = 8, version: str | None = None) -> str:
+def knowledger_recall(query: str, limit: int = 8, version: str | None = None,
+                      card_id: str | None = None) -> str:
     """按查询召回相关实例（含候选条目和一跳邻居）。返回的是材料，不是规则。
 
     Args:
-        query: 自然语言问题或关键词；别名会自动归一到标准术语。
+        query: 自然语言问题或关键词；别名会自动归一到标准术语。与 card_id 二选一。
         limit: 最多返回几条，默认 8。
         version: 可选，产品版本如 "2024"。只滤「标了 versions 且不含该版」的卡；没标版本的卡照常回。
+        card_id: 可选，精确反查一张卡（如 F-124）：返回该卡 + 定义 + 层级路径 + 一跳邻居边；找不到时 hits 为空。给了 card_id 就不再按 query 打分。
     """
     c = cfg()
     p = c.build / "ontology.json"
     onto = C._read_json(p, c.root) if p.exists() else C.extract(c)
-    return json.dumps(C.recall(onto, query, limit, version), ensure_ascii=False)
+    return json.dumps(C.recall(onto, query, limit, version, card_id), ensure_ascii=False)
 
 
 @mcp.tool()
@@ -276,13 +278,15 @@ def knowledger_add_card(type: str, id: str, name: str, block: str, owner: str, d
 
 @mcp.tool()
 def knowledger_build() -> str:
-    """编译：本体产物 + AI 快照 + 关系图。关 1/3/6 未过则 passed=false（产物照常写出），按 report 处理后重试。返回统计和问题列表。"""
+    """编译：本体产物 + AI 快照 + 关系图。关 1/3/6 未过则 passed=false（产物照常写出，但快照不写、旧快照已删），按 report 处理后重试。返回统计和问题列表。"""
     import io
     from contextlib import redirect_stdout
     buf = io.StringIO()
     with redirect_stdout(buf):
         rc = C.build(cfg())
-    return _ok(passed=(rc == 0), report=buf.getvalue(), snapshot=str(cfg().build / "SNAPSHOT.md"))
+    passed = rc == 0
+    return _ok(passed=passed, report=buf.getvalue(),
+               snapshot=str(cfg().build / "SNAPSHOT.md") if passed else None)
 
 
 def serve() -> int:

@@ -59,6 +59,13 @@ def check_instance(f: dict, cfg: Config) -> list[str]:
         for field_, allowed in t.enum.items():
             if field_ in f and f[field_] not in allowed:
                 errs.append(f"关1 {f['type']}.{field_} 不在 {allowed}: {f[field_]}")
+    # 版本取值约定（v2 §3 J7）：yaml 配了 versions_enum 才校验（没配不拦，旧库兼容）；标量按单项算
+    ve = cfg.versions_enum
+    if ve and f.get("versions"):
+        vs = f["versions"] if isinstance(f["versions"], list) else [f["versions"]]
+        bad = [v for v in vs if str(v) not in ve]
+        if bad:
+            errs.append(f"关1 versions 不在枚举 {ve}: {bad}")
     srcs = f.get("sources", [])
     if isinstance(srcs, str):
         errs.append("关1 sources 必须是列表（doc + version），不能是字符串")
@@ -173,7 +180,8 @@ def add(cfg: Config, *, type_: str, id_: str, name: str, owner: str, block: str,
     if block not in cfg.blocks:
         print(f"✗ 未定义的块: {block}（可用：{', '.join(cfg.blocks)}）")
         return 1
-    if cfg.blocks[block].owners is None or owner not in cfg.blocks[block].owners:
+    owners = cfg.blocks[block].owners or []
+    if not owners or owner not in owners:
         print(f"✗ 关3 {owner} 无 {block} 块写权（owners: {cfg.blocks[block].owners}）")
         return 1
     spec = cfg.types.get(type_)

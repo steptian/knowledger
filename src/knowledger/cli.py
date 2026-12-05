@@ -169,6 +169,8 @@ def main(argv: list[str] | None = None) -> int:
                      align.apply(load_cfg(), a.apply, a.to, a.by)
                      if a.apply else
                      align.run(load_cfg()))
+    sp.add_parser("unplaced", help="S3'：待归位清单（外围卡没有任何 ok 边指向核心卡）→ ontology/unplaced.md").set_defaults(
+        fn=lambda a: align.unplaced(load_cfg()))
 
     ap_ = sp.add_parser("approve", help="人审一条边（关 6）；--all 批量背书本块全部待审边")
     for k in ("card", "rel", "other", "verdict"):

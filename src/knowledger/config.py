@@ -43,6 +43,9 @@ class Config:
     common_required: list[str]
     root: Path
     ocr_cmd: str | None = None   # 插件点：吃文件路径、stdout 吐正文的命令；.doc/.pdf 正文靠它
+    # 版本取值枚举（v2 §3 J7）：yaml 配了才校验/取值，没配 = None（旧库兼容，关 1 不拦）。
+    # 值统一转成 str——流式解析器会把 2020/2024 读成 int，而卡上 versions 回读也是 str。
+    versions_enum: list[str] | None = None
 
     @property
     def raw(self) -> Path: return self.root / "raw"
@@ -152,6 +155,7 @@ def load(start: Path | None = None) -> Config:
             types=types,
             relations=list(data["relations"]),
             section_noise=list(data.get("section_noise", [])),
+            versions_enum=list(map(str, data.get("versions_enum") or [])) or None,
             status_enum=list(data["status_enum"]),
             common_required=list(data.get("common_required", ["id", "type", "name", "owner", "block", "status", "sources"])),
             ocr_cmd=str(ocr_raw) if ocr_raw is not None else None,

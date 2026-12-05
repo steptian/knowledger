@@ -230,6 +230,20 @@ REQUIRED_COLS = ("功能ID", "父级ID", "层级", "功能名称")
 SENTINEL_PARENTS = ("", "0")   # 父级哨兵：不建边（实测恰 15 行，全部是 '0'）
 
 
+def _default_versions(cfg: Config) -> list[str]:
+    """versions 取值约定（v2 §3 J7）：yaml 配了 versions_enum 用最后一个；没配沿用旧值（旧库兼容）。"""
+    return [(cfg.versions_enum or [TABLE_VERSION])[-1]]
+
+
+def _cur_parent(f: dict) -> str | None:
+    """重导前的现状父：最后一条非 wrong 的 contains（口径同 _merge_contains 选现状边）。"""
+    par = None
+    for r in f.get("relates_to", []) or []:
+        if isinstance(r, dict) and r.get("rel") == "contains" and r.get("review") != "wrong":
+            par = str(r.get("from") or "") or None
+    return par
+
+
 def _row_sha8(row: dict) -> str:
     """一行 13 格的指纹。**带 `r` 前缀**：`fm._scalar` 会把全数字标量 int 化（真实表 719 行里 14 行），
     回读成 int 后与新算的 str 比不相等 → 同一张表原样重导也会剥掉这 14 条戳（复审实测）。"""
@@ -295,6 +309,42 @@ def _merge_contains(rels: list[dict], parent: str | None, row8: str, owner: str,
     return 0
 
 
+def _realign_removed(cfg: Config, block: str, prev_scan: dict, new_cids: set[str], now: str) -> int:
+    """S3' 核心变更波及：不在新表的核心卡 → status deprecated（不删文件，保留人写的定义与边）。
+    指向它们的 ok 边 → ontology/realign.md（重跑覆盖；0 条且无旧文件则不写）。返回新标 deprecated 张数。"""
+    removed = sorted(cid for cid, (_, f) in prev_scan.items()
+                     if cid not in new_cids and f.get("type") in ("BigFeature", "SubFeature")
+                     and f.get("block") == block)
+    n_new = 0
+    for cid in removed:
+        p = prev_scan[cid][0]
+        f2, body2 = fm.read_card(p)
+        if f2.get("status") in ("deprecated", "已废弃"):
+            continue
+        f2["status"] = "deprecated"
+        p.write_text(fm.dump(f2, body2), encoding="utf-8")
+        n_new += 1
+    realign_p = cfg.ontology / "realign.md"
+    rows: list[str] = []
+    for _, f2, _ in iter_cards(cfg, include_staging=False):
+        for r in f2.get("relates_to", []) or []:
+            if not isinstance(r, dict) or r.get("review") != "ok" or str(r.get("to") or "") not in removed:
+                continue
+            old_name = str(prev_scan[str(r["to"])][1].get("name") or "")
+            rows.append(f"- `{f2.get('id')}` 「{f2.get('name')}」 --{r.get('rel')}--> `{r['to']}` 「{old_name}」"
+                        f" ｜ 建议：改挂（align --apply {f2.get('id')} --to <新核心id> --by <owner>）或确认废弃")
+    if rows or realign_p.exists():
+        realign_p.parent.mkdir(exist_ok=True)
+        realign_p.write_text("\n".join([
+            f"# 重对齐清单 · {cfg.name}", "",
+            f"> 生成 {now} · 以下 ok 边指向本次导入后不在表里、已标 deprecated 的核心卡（悬空由关拦下，不算缺失），",
+            "> 但这些「已背书」的边已失去目标——逐条改挂或确认废弃。重跑 import-table 覆盖本文件。", "",
+            *(rows or ["（无：没有 ok 边指向已废弃卡）"]), ""]), encoding="utf-8")
+    if not rows and realign_p.exists():
+        print("  removed 0 张：旧 realign 清单已清")
+    return n_new
+
+
 def import_table(cfg: Config, xlsx: str, block: str, owner: str, refresh_definitions: bool = False) -> int:
     """S1'：核心表 xlsx 每行 → 一张核心卡（id=F-<功能ID>，status=active，层级 1–2 BigFeature / 3–4 SubFeature）。
     合并写：重导保留 owner / status / versions / 非 contains 边 / 仍有效的 review 戳；定义一律不碰，除非 --refresh-definitions。"""
@@ -354,8 +404,11 @@ def import_table(cfg: Config, xlsx: str, block: str, owner: str, refresh_definit
 
     sources = [{"doc": Path(xlsx).name, "version": TABLE_VERSION}]
     now = datetime.now().isoformat(timespec="seconds")
-    existing = {str(f.get("id")): p for p, f, _ in iter_cards(cfg, include_staging=False)}
-    made = merged = pending = 0
+    # 重导前的快照：id → (路径, frontmatter)。换父/removed/根行提示都从这里比对（S3'，不建行级 manifest）
+    prev_scan = {str(f.get("id")): (p, f) for p, f, _ in iter_cards(cfg, include_staging=False) if f.get("id")}
+    existing = {cid: p for cid, (p, _) in prev_scan.items()}
+    old_parent = {cid: _cur_parent(f) for cid, (_, f) in prev_scan.items()}
+    made = merged = pending = reparented = stale_root = 0
     for fid, row in ids.items():
         cid = f"F-{fid}"
         t = "BigFeature" if int(str(row.get("层级")).strip()) <= 2 else "SubFeature"
@@ -370,13 +423,16 @@ def import_table(cfg: Config, xlsx: str, block: str, owner: str, refresh_definit
             prev, body = {}, ""
             made += 1
         rels = [r for r in (prev.get("relates_to") or []) if isinstance(r, dict)]
+        # 换父：重导前的现状父存在且 ≠ 本行的父（含变根）。旧边 wrong / 新边待审由 _merge_contains 处理
+        if old and old_parent.get(cid) not in (None, parent):
+            reparented += 1
         pending += _merge_contains(rels, parent, row8, owner, now, prev.get("row_sha"))
         f = {
             "id": cid, "type": t, "name": (row.get("功能名称") or "").strip(),
             "owner": prev.get("owner") or owner,   # 保留 owner（合并写）；新卡用 --owner
             "block": block, "status": prev.get("status") or "active",   # 保留 status：deprecated 卡重导不得复活
             "valid_from": prev.get("valid_from") or date.today().isoformat(),
-            "version": TABLE_VERSION, "versions": prev.get("versions") or [TABLE_VERSION],
+            "version": TABLE_VERSION, "versions": prev.get("versions") or _default_versions(cfg),
             "sources": sources, "row_sha": row8,
             "relates_to": rels,
         }
@@ -390,7 +446,18 @@ def import_table(cfg: Config, xlsx: str, block: str, owner: str, refresh_definit
         if old and old.resolve() != dst.resolve():
             old.unlink()   # 类型变了（层级 2↔3 跨界）或手挪过目录：按 claim 的做法归位，不留双份
         print(f"{'+' if not old else '·'} {cid} {f['name']} [{t}] ← {parent or '（根）'}{'' if not old else '（合并）'}")
+        # 根行改内容对关 6 不可见（复核 #6）：没有 contains 边可剥戳，重导不会产生任何待审信号——只能在这里说出来
+        if old and _norm_sha8(prev.get("row_sha")) != _norm_sha8(row8) \
+                and not any(r.get("rel") == "contains" for r in rels):
+            stale_root += 1
+    n_dep_new = _realign_removed(cfg, block, prev_scan, {f"F-{fid}" for fid in ids}, now)
     print(f"\nimport-table：新增 {made} · 合并 {merged} · 待审边 {pending} → blocks/{block}/")
+    if reparented:
+        print(f"⚠ {reparented} 张卡换父 → 待重对齐（旧边 wrong / 新边待审）")
+    if n_dep_new:
+        print(f"⚠ {n_dep_new} 张核心卡不在新表 → status deprecated（保留文件与边；指向它们的 ok 边 → ontology/realign.md）")
+    if stale_root:
+        print(f"⚠ {stale_root} 张卡 row_sha 变了但无 contains 边（根行）→ 定义可能过期，核对后 --refresh-definitions")
     if pending:
         print(f"下一步：knowledger approve --block {block} --all --by {owner} --xlsx {xlsx}")
     else:

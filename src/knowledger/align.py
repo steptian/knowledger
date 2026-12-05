@@ -283,12 +283,17 @@ def _match_text(f: dict, body: str) -> str:
 
 
 def propose(cfg: Config) -> tuple[dict, list, int]:
-    """全量重跑匹配器 → 写 align-proposals.json（保留 decisions）。返回 (按卡分组提议, 外围卡清单, 核心数)。"""
+    """全量重跑匹配器 → 写 align-proposals.json（保留 decisions）。返回 (按卡分组提议, 外围卡清单, 核心数)。
+    S3'：上一版无提议、这次出了非 weak 提议、且卡仍待归位（无 ok 边指向核心）→ 提议标 new（核心扩了自动重试）。"""
     idx = CoreIndex(cfg)
     if not idx.by_id:
         return {}, [], 0
     alias2std = _alias_map(cfg)
-    decisions = _load_proposals(cfg).get("decisions", {})
+    prev_path = cfg.ontology / PROPOSALS_FILE
+    prev = _load_proposals(cfg)
+    decisions = prev.get("decisions", {})
+    prev_props = prev.get("proposals", {})
+    first_run = not prev_path.exists()   # 首跑没有「上一版」，无「变化」可言，不标 new
     periph, props = [], {}
     for p, f, body in iter_cards(cfg, include_staging=False):
         if f.get("type") not in ALIGN_REL or not f.get("id"):
@@ -308,9 +313,17 @@ def propose(cfg: Config) -> tuple[dict, list, int]:
             continue
         cid = str(f["id"])
         text = _match_text(f, body)
+        placed = any(isinstance(r, dict) and r.get("review") == "ok"
+                     and str(r.get("to") or r.get("from") or "") in idx.by_id
+                     for r in f.get("relates_to", []) or [])
         plist = [{**pr, "path": idx.path[pr["to"]], "def": idx.def_of[pr["to"]],
                   "dep_sha": _dep_sha(f, str(idx.by_id[pr["to"]].get("name", "")))}
                  for pr in idx.propose(text, alias2std)]
+        if not first_run and not placed and not prev_props.get(cid) \
+                and any(not pr.get("weak") for pr in plist):
+            for pr in plist:
+                if not pr.get("weak"):
+                    pr["new"] = True
         props[cid] = plist
         periph.append({"id": cid, "name": f.get("name"), "type": f.get("type"), "file": p})
     out = {"generated_at": datetime.now().isoformat(timespec="seconds"),
@@ -338,16 +351,23 @@ def apply(cfg: Config, card: str, to: str, by: str) -> int:
         print(f"✗ 类型 {t} 本轮不对齐（Competitor 不建对齐边；其余外围类型须在 ALIGN_REL 里）")
         return 1
     props = data.get("proposals", {}).get(card)
-    if props is None:
-        print(f"✗ {card} 没有提议（还没跑 `knowledger align`，或这张卡确实无提议）")
+    prop = next((x for x in (props or []) if x["to"] == to or x["to"] == f"F-{to}"), None)
+    idx = CoreIndex(cfg)
+    tid = manual = None
+    if prop is not None:
+        tid = str(prop["to"])
+    elif props:   # 有提议的卡行为不变：仍要求 --to 在提议里
+        print(f"✗ {card} 的提议里没有 {to}——有提议的卡只能落提议里的目标（无提议卡才可人工改挂）")
         return 1
-    prop = next((x for x in props if x["to"] == to or x["to"] == f"F-{to}"), None)
-    if prop is None:
-        print(f"✗ {card} 的提议里没有 {to}——人可以改挂别的核心卡，但先重跑 align 让依赖指纹有据可依")
-        return 1
-    target = next((f for f in CoreIndex(cfg).by_id.values() if str(f["id"]) == prop["to"]), None)
+    else:   # S3' 人工改挂：无提议卡允许 --to 任意存在的核心卡；decisions 记 method: manual
+        tid = next((k for k in idx.by_id if k == to or k == f"F-{to}"), None)
+        if tid is None:
+            print(f"✗ {to} 不是存在的核心卡 id——人工改挂要 --to <核心卡 id>（`knowledger unplaced` 看待归位清单）")
+            return 1
+        manual = True
+    target = idx.by_id.get(tid)
     if target is None:
-        print(f"✗ 目标核心卡 {prop['to']} 不存在")
+        print(f"✗ 目标核心卡 {tid} 不存在")
         return 1
     for p, f, body in iter_cards(cfg, include_staging=True):
         if str(f.get("id")) != card:
@@ -357,25 +377,27 @@ def apply(cfg: Config, card: str, to: str, by: str) -> int:
         if by not in owners:
             raise ReviewDenied(f"{by} 不是 {f.get('block')} 块的 owner，无权落边（该块 owners: {owners}）。by 必须是真人口述的 owner 名字。")
         rel = ALIGN_REL[t]
-        # 陈旧判定：只对提案依赖的字段做 sha（外围 name/title/term + 核心卡 name），变了就拒绝
-        if _dep_sha(f, str(target.get("name", ""))) != prop.get("dep_sha"):
+        # 陈旧判定：只对提案依赖的字段做 sha（外围 name/title/term + 核心卡 name），变了就拒绝；
+        # 人工改挂没有提议可陈旧——当场算指纹存进 decisions
+        cur_sha = _dep_sha(f, str(target.get("name", "")))
+        if prop is not None and cur_sha != prop.get("dep_sha"):
             print("✗ 提案已陈旧（依赖字段变了）→ 重跑 `knowledger align` 再落边")
             return 1
         rels = f.get("relates_to")
         rels = [] if not isinstance(rels, list) else [r for r in rels if isinstance(r, dict)]
         # fm 对 `k: []` 回读是 "[]" 字符串（test_s1 已记）；落边前归一化，否则 str.append 炸
-        if any(r.get("rel") == rel and str(r.get("to")) == prop["to"] for r in rels):
-            print(f"✗ {card} 已有边 {rel} → {prop['to']}（待审或已审），不重复落")
+        if any(r.get("rel") == rel and str(r.get("to")) == tid for r in rels):
+            print(f"✗ {card} 已有边 {rel} → {tid}（待审或已审），不重复落")
             return 1
-        rels.append({"rel": rel, "to": prop["to"]})
+        rels.append({"rel": rel, "to": tid})
         f["relates_to"] = rels
         p.write_text(fm.dump(f, body), encoding="utf-8")
         dec = data.setdefault("decisions", {}).setdefault(card, {})
-        dec[prop["to"]] = {"state": "CONFIRMED", "by": by, "at": datetime.now().isoformat(timespec="seconds"),
-                           "rel": rel, "dep_sha": prop.get("dep_sha")}
+        dec[tid] = {"state": "CONFIRMED", "by": by, "at": datetime.now().isoformat(timespec="seconds"),
+                    "rel": rel, "dep_sha": cur_sha, **({"method": "manual"} if manual else {})}
         (cfg.ontology / PROPOSALS_FILE).write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
-        print(f"✓ {card} --{rel}--> {prop['to']}（待审，等人工 approve）")
-        print(f"  下一步：knowledger approve {card} {rel} {prop['to']} ok|wrong --by <{f.get('block')} 块 owner>")
+        print(f"✓ {card} --{rel}--> {tid}（待审，等人工 approve" + ("，人工改挂）" if manual else "）"))
+        print(f"  下一步：knowledger approve {card} {rel} {tid} ok|wrong --by <{f.get('block')} 块 owner>")
         return 0
     print(f"✗ 找不到卡 {card}")
     return 1
@@ -393,6 +415,9 @@ def run(cfg: Config) -> int:
     noprop = [c for c in periph if not props.get(c["id"])]
     total = sum(len(v) for v in props.values())
     print(f"align：核心 {core_n} 张 · 外围 {len(periph)} 张 · 提议 {total} 条 · 无提议 {len(noprop)} 张\n")
+    n_new = sum(1 for lst in props.values() if any(pr.get("new") for pr in lst))
+    if n_new:
+        print(f"★ {n_new} 张待归位出现新提议（核心扩了 → 自动重试命中）——`knowledger unplaced` 看清单\n")
     for c in periph:
         plist = props.get(c["id"]) or []
         print(f"◆ {c['id']} 「{c['name']}」 [{c['type']}]")
@@ -405,4 +430,56 @@ def run(cfg: Config) -> int:
         print()
     print("落边：knowledger align --apply <卡id> --to <核心id> --by <owner> → 待审边 → approve 逐条人审（--apply 不自动签 ok）")
     print("重跑幂等：align 可反复跑，decisions 节保留已裁决；依赖字段（name/title/term + 核心卡 name）变了 → 落边时拒绝")
+    return 0
+
+
+# ---------- 5. 待归位（S3'，派生：不加字段） ----------
+def _unplaced_note(props: list[dict], wrong: list[str]) -> tuple[str, str]:
+    """（提议摘要, 建议动作）。wrong = 卡上被人 approve wrong 且指向核心卡的目标。"""
+    strong = [pr for pr in props if not pr.get("weak")]
+    if wrong:
+        return f"被人 wrong（曾挂 {'、'.join(wrong)}）", "人工改挂：align --apply <卡> --to <核心id> --by <owner> → approve"
+    if strong:
+        return f"有强提议但未落边（→ {'、'.join(str(pr['to']) for pr in strong)}）", "先 align --apply 落边，再 approve"
+    if props:
+        return "只有 weak 提议（bigram 兜底，不可信）", "人工改挂，或本轮就归待归位"
+    return "无提议", "等核心扩（本轮先归待归位）"
+
+
+def unplaced(cfg: Config) -> int:
+    """待归位清单：外围类型卡里没有任何 ok 边指向 core: true 类型卡的（active/draft 都算，deprecated 不算）。
+    纯派生不加字段；清单写 ontology/unplaced.md（重跑覆盖）。无提议卡的人工出口 = align --apply --to（method: manual）。"""
+    idx = CoreIndex(cfg)
+    props = _load_proposals(cfg).get("proposals", {})
+    rows: list[tuple[dict, str, str, bool]] = []
+    for _, f, _body in iter_cards(cfg, include_staging=False):
+        if f.get("type") not in ALIGN_REL or not f.get("id") or f.get("status") in ("deprecated", "已废弃"):
+            continue
+        rels = [r for r in f.get("relates_to", []) or [] if isinstance(r, dict)]
+        if any(r.get("review") == "ok" and str(r.get("to") or r.get("from") or "") in idx.by_id for r in rels):
+            continue   # 已有 ok 边指向核心卡 = 已归位（目标已废弃的进 realign 清单，不在这里）
+        cid = str(f["id"])
+        wrong = sorted({str(r.get("to")) for r in rels
+                        if r.get("review") == "wrong" and str(r.get("to") or "") in idx.by_id})
+        summary, advice = _unplaced_note(props.get(cid) or [], wrong)
+        is_new = any(pr.get("new") for pr in (props.get(cid) or []))
+        rows.append((f, cid, f"{summary} ｜ 建议：{advice}", is_new))
+    for f, cid, note, is_new in rows:
+        print(f"◆ {cid} 「{f.get('name')}」 [{f.get('type')}] ｜ {note}{' ｜ ★ 新提议' if is_new else ''}")
+    n_new = sum(1 for *_x, i in rows if i)
+    out = cfg.ontology / "unplaced.md"
+    out.parent.mkdir(exist_ok=True)
+    lines = [f"# 待归位清单 · {cfg.name}", "",
+             f"> 生成 {datetime.now().isoformat(timespec='seconds')} · 外围卡（{' / '.join(ALIGN_REL)}）里"
+             "没有任何 ok 边指向核心卡的卡 · S3' 派生，不加字段",
+             "> 核心扩表后重跑 `knowledger align` 自动重试；本文件重跑 `knowledger unplaced` 覆盖", ""]
+    lines += [f"- `{cid}` 「{f.get('name')}」 [{f.get('type')}] ｜ {note}{' ｜ ★ 新提议' if is_new else ''}"
+              for f, cid, note, is_new in rows]
+    if not rows:
+        lines.append("（无：所有外围卡都有 ok 边指向核心卡）")
+    else:
+        lines += ["", f"共 {len(rows)} 张" + (f"，{n_new} 张出现新提议" if n_new else "")]
+    out.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    print(f"\nunplaced：{len(rows)} 张待归位 → {out.relative_to(cfg.root)}"
+          + (f"（{n_new} 张出现新提议）" if n_new else ""))
     return 0

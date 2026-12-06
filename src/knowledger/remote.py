@@ -257,7 +257,17 @@ pre{white-space:pre-wrap;background:#F4F1EA;border:1px solid var(--line);border-
 .rawbox{margin:.6rem 0 0;border:1px solid var(--line);border-radius:10px;background:#FBF9F5;overflow:hidden}
 .rawhead{padding:.45rem .7rem;font-size:12.5px;color:var(--muted);border-bottom:1px solid var(--line);
   background:#F4F1EA;word-break:break-all}
-.rawbox pre{margin:0;max-height:300px;overflow:auto;background:transparent;border:0;border-radius:0;padding:.6rem .7rem}
+.rawcontent{padding:.55rem .7rem;max-height:340px;overflow:auto}
+.rawcontent table{border-collapse:collapse;width:100%;font-size:12.5px;margin:.45rem 0}
+.rawcontent th,.rawcontent td{border:1px solid var(--line);padding:.3rem .45rem;text-align:left;vertical-align:top}
+.rawcontent th{background:#F4F1EA;color:var(--muted);font-weight:600}
+.rawcontent pre{background:#F1EEE8;border:1px solid var(--line);border-radius:8px;padding:.5rem .6rem;overflow:auto;font-size:12px;line-height:1.5}
+.rawcontent code{background:#F1EEE8;padding:.05rem .3rem;border-radius:4px;font-size:12px}
+.rawcontent pre code{background:transparent;padding:0}
+.rawcontent h1,.rawcontent h2,.rawcontent h3,.rawcontent h4{margin:.7rem 0 .3rem;font-size:14px}
+.rawcontent p{margin:.3rem 0}
+.rawcontent ul,.rawcontent ol{margin:.3rem 0 .4rem 1.1rem;padding:0}
+.rawcontent a{word-break:break-all}
 .rawbox button{margin:.5rem .7rem .7rem}
 .login{max-width:400px;margin:5vh auto}
 #box{display:grid;grid-template-columns:repeat(auto-fill,minmax(470px,1fr));gap:.8rem;align-items:start}
@@ -767,7 +777,7 @@ function cardHtml(d){
     + '<h3 style="margin:0 0 .55rem">'+esc(c.name)+'</h3>'
     + (d.parent?('<p class="hint" style="margin:.2rem 0">上级：<a href="#" data-goto="'+d.parent.id+'">'+esc(d.parent.name)+'</a></p>'):'')
     + (c.definition?('<div class="defbox">'+esc(c.definition)+'</div>'):'')
-    + (c.raw_preview?('<div class="rawbox" id="rawbox-'+esc(c.id)+'"><div class="rawhead">原文（源文件：'+esc(c.src||'')+'）</div><pre>'+esc(c.raw_preview)+'</pre><button class="ghost mini" data-raw-src="'+esc(c.src)+'" data-raw-id="'+esc(c.id)+'">展开全文</button></div>'):'')
+    + (c.raw_preview?('<div class="rawbox" id="rawbox-'+esc(c.id)+'"><div class="rawhead">原文（源文件：'+esc(c.src||'')+'）</div><div class="rawcontent" data-raw-id="'+esc(c.id)+'">'+c.raw_preview+'</div><button class="ghost mini" data-raw-src="'+esc(c.src)+'" data-raw-id="'+esc(c.id)+'">展开全文</button></div>'):'')
     + '<dl class="kv">'
     + '<dt>来源</dt><dd>'+esc(src||'—')+(ev.src?('<br><span class="hint">'+esc(ev.src)+'</span>'):'')+'</dd>'
     + '<dt>术语</dt><dd>'+esc((c.candidates||[]).join('、')||'—')+'</dd>'
@@ -775,18 +785,22 @@ function cardHtml(d){
     + '<dt>关系</dt><dd>'+rels+'</dd>'
     + '</dl>';
 }
+function putHtml(el, html){
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  el.replaceChildren(...doc.body.childNodes);
+}
 async function loadRaw(src, cid){
   const box = document.getElementById('rawbox-'+cid);
   if(!box) return;
+  const target = box.querySelector('.rawcontent');
   try{
     const r = await fetch('/search/api/raw?path='+encodeURIComponent(src), {credentials:'same-origin'});
     if(!r.ok) throw new Error('HTTP '+r.status);
-    const txt = await r.text();
-    const pre = box.querySelector('pre');
-    pre.textContent = txt;
+    const d = await r.json();
+    putHtml(target, d.html || '');
     const btn = box.querySelector('button');
     if(btn) btn.remove();
-  }catch(e){ box.querySelector('pre').textContent = '读不了原文：'+e.message; }
+  }catch(e){ target.textContent = '读不了原文：'+e.message; }
 }
 async function openCard(id, modal){
   if(!modal){
@@ -855,7 +869,7 @@ def search_app(store: TokenStore, admin_token: str, kb_root, public_url: str = "
     from pathlib import Path
 
     from starlette.applications import Starlette
-    from starlette.responses import HTMLResponse, JSONResponse, Response
+    from starlette.responses import HTMLResponse, JSONResponse
     from starlette.routing import Route
 
     root = Path(kb_root)
@@ -895,7 +909,8 @@ def search_app(store: TokenStore, admin_token: str, kb_root, public_url: str = "
             txt = p.read_text(encoding="utf-8", errors="replace")
         except OSError:
             return ""
-        return txt[:limit]
+        from .md_render import render
+        return render(txt[:limit])
 
     def _token_of(request) -> str | None:
         """cookie 里的 token 前缀 → 那枚 token（全串）。
@@ -1038,7 +1053,8 @@ def search_app(store: TokenStore, admin_token: str, kb_root, public_url: str = "
             txt = p.read_text(encoding="utf-8", errors="replace")
         except OSError as e:
             return JSONResponse({"error": f"读不了：{e}"}, status_code=500)
-        return Response(txt, media_type="text/plain; charset=utf-8")
+        from .md_render import render
+        return JSONResponse({"html": render(txt)})
 
     async def api_query(request):
         if not _token_of(request):
@@ -1055,8 +1071,8 @@ def search_app(store: TokenStore, admin_token: str, kb_root, public_url: str = "
             return JSONResponse({"error": "知识库还没编译快照（服务器上跑一次 knowledger build）"}, status_code=503)
         from . import compile as C
         res = C.recall(onto, q, limit=int(body.get("limit") or 12))
-        from starlette.responses import Response
         import json as _json
+        from starlette.responses import Response
         return Response(_json.dumps(res, ensure_ascii=False), media_type="application/json")
 
     return Starlette(routes=[

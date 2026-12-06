@@ -777,7 +777,7 @@ function cardHtml(d){
     + '<h3 style="margin:0 0 .55rem">'+esc(c.name)+'</h3>'
     + (d.parent?('<p class="hint" style="margin:.2rem 0">上级：<a href="#" data-goto="'+d.parent.id+'">'+esc(d.parent.name)+'</a></p>'):'')
     + (c.definition?('<div class="defbox">'+esc(c.definition)+'</div>'):'')
-    + (c.raw_preview?('<div class="rawbox" id="rawbox-'+esc(c.id)+'"><div class="rawhead">原文（源文件：'+esc(c.src||'')+'）</div><div class="rawcontent" data-raw-id="'+esc(c.id)+'">'+c.raw_preview+'</div><button class="ghost mini" data-raw-src="'+esc(c.src)+'" data-raw-id="'+esc(c.id)+'">展开全文</button></div>':(c.raw_note?('<p class="hint" style="margin:.5rem 0 0">'+esc(c.raw_note)+'</p>'):''))
+    + (c.raw_preview?('<div class="rawbox" id="rawbox-'+esc(c.id)+'"><div class="rawhead">原文（源文件：'+esc(c.src||'')+'） · <a href="/search/api/raw?path='+encodeURIComponent(c.src||'')+'&download=1'">下载原件</a></div><div class="rawcontent" data-raw-id="'+esc(c.id)+'">'+c.raw_preview+'</div><button class="ghost mini" data-raw-src="'+esc(c.src)+'" data-raw-id="'+esc(c.id)+'">展开全文</button></div>':(c.raw_note?('<p class="hint" style="margin:.5rem 0 0">'+esc(c.raw_note)+'</p>'):''))
     + '<dl class="kv">'
     + '<dt>来源</dt><dd>'+esc(src||'—')+(ev.src?('<br><span class="hint">'+esc(ev.src)+'</span>'):'')+'</dd>'
     + '<dt>术语</dt><dd>'+esc((c.candidates||[]).join('、')||'—')+'</dd>'
@@ -1071,10 +1071,19 @@ def search_app(store: TokenStore, admin_token: str, kb_root, public_url: str = "
         return JSONResponse({"card": card, "parent": parent, "children": children, "edges": rels})
 
     async def api_raw(request):
-        """原文全文：按相对路径读 raw/ 下的文件（登录后）。"""
+        """原文全文：按相对路径读 raw/ 下的文件（登录后）。
+
+        ?download=1 → 返回原件字节（原件一直保留在 raw/，这里只是给个下载口）。
+        """
         if not _token_of(request):
             return JSONResponse({"error": "未登录或 token 已被撤销"}, status_code=401)
         rel = request.query_params.get("path", "")
+        if request.query_params.get("download") == "1":
+            p = _raw_path(rel)
+            if not p:
+                return JSONResponse({"error": "找不到这个源文件"}, status_code=404)
+            from starlette.responses import FileResponse
+            return FileResponse(p, filename=p.name)
         p = _raw_path(rel)
         if not p:
             return JSONResponse({"error": "找不到这个源文件"}, status_code=404)

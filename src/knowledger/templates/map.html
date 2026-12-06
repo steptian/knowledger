@@ -344,7 +344,13 @@ async function openCard(id){
     }
     if(c.raw_preview){
       const raw = el('div', {cls:'rawbox'});
-      raw.appendChild(el('div', {cls:'rawhead', text: '原文（源文件：' + (c.src||'') + '）'}));
+      const head = el('div', {cls:'rawhead'});
+      head.appendChild(el('span', {text:'原文（源文件：' + (c.src||'') + '）'}));
+      head.appendChild(el('span', {text:' · '}));
+      const dl = el('a', {text:'下载原件'});
+      dl.setAttribute('href', '/search/api/raw?path=' + encodeURIComponent(c.src||'') + '&download=1');
+      head.appendChild(dl);
+      raw.appendChild(head);
       const content = el('div', {cls:'rawcontent'});
       putHtml(content, c.raw_preview);
       raw.appendChild(content);

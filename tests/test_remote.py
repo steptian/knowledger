@@ -140,16 +140,35 @@ def test_search_login_and_query(tmp_path):
     from starlette.testclient import TestClient
 
     from knowledger.remote import admin_app
+
     store = _store(tmp_path)
     t = store.create("查知识的人", READONLY_ROLE)
 
     kb = tmp_path / "kb"
     (kb / "build").mkdir(parents=True)
-    onto = {"rewrite": {}, "edges": [], "entities": [{
-        "id": "F-1", "name": "费控系统", "type": "BigFeature", "status": "active",
-        "owner": "Step", "block": "product", "path": "费控系统", "definition": "预算与费用",
-        "candidates": [], "evidence": {"src": "raw/x.md"}, "glossary_hits": [], "versions": ["2026-11"]}]}
-    (kb / "build" / "ontology.json").write_text(json.dumps(onto, ensure_ascii=False), encoding="utf-8")
+    onto = {
+        "rewrite": {},
+        "edges": [],
+        "entities": [
+            {
+                "id": "F-1",
+                "name": "费控系统",
+                "type": "BigFeature",
+                "status": "active",
+                "owner": "Step",
+                "block": "product",
+                "path": "费控系统",
+                "definition": "预算与费用",
+                "candidates": [],
+                "evidence": {"src": "raw/x.md"},
+                "glossary_hits": [],
+                "versions": ["2026-11"],
+            }
+        ],
+    }
+    (kb / "build" / "ontology.json").write_text(
+        json.dumps(onto, ensure_ascii=False), encoding="utf-8"
+    )
 
     client = TestClient(admin_app(store, "adm-secret", kb_root=str(kb)))
 

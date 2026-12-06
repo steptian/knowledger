@@ -217,7 +217,9 @@ input[type=text],input[type=password],input:not([type]){
   width:100%;font:inherit;color:var(--ink);background:var(--surface);
   border:1px solid var(--line);border-radius:10px;padding:.6rem .8rem;transition:border-color .15s, box-shadow .15s;
 }
-input:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px rgba(232,163,61,.18)}
+input:focus,button:focus,summary:focus,a:focus{outline:none}
+input:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(232,163,61,.18)}
+button:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 input::placeholder{color:#B3ABA1}
 .row{display:flex;gap:.55rem;align-items:center;flex-wrap:wrap}
 .grow{flex:1 1 240px}
@@ -255,6 +257,18 @@ pre{white-space:pre-wrap;background:#F4F1EA;border:1px solid var(--line);border-
 .login{max-width:400px;margin:5vh auto}
 #box{display:grid;grid-template-columns:repeat(auto-fill,minmax(470px,1fr));gap:.8rem;align-items:start}
 #box>.card{margin:0}
+dialog{border:none;border-radius:14px;padding:0;max-width:760px;width:92vw;background:var(--surface);
+  box-shadow:0 18px 50px rgba(35,32,28,.22)}
+dialog::backdrop{background:rgba(35,32,28,.34)}
+.xbtn{border:none;background:transparent;font-size:19px;line-height:1;padding:.1rem .45rem;color:var(--muted);border-radius:7px}
+.xbtn:hover{background:#F1EDE5;color:var(--ink)}
+a{color:#9A5F0C;font-weight:600;text-decoration:underline;text-underline-offset:3px;text-decoration-thickness:1px}
+a:hover{color:#6E4A0E}
+.dlg-head{display:flex;align-items:center;justify-content:space-between;gap:1rem;
+  padding:.7rem 1rem;border-bottom:1px solid var(--line);background:#FBF8F2;border-radius:14px 14px 0 0}
+dialog #modalBody{padding:1rem 1.1rem 1.2rem;max-height:74vh;overflow:auto}
+.hit{cursor:pointer;transition:border-color .15s,box-shadow .15s}
+.hit:hover{border-color:var(--accent);box-shadow:0 2px 10px rgba(35,32,28,.07)}
 #toast{position:fixed;right:1rem;bottom:1rem;background:var(--ink);color:#F7F4EF;padding:.6rem .9rem;
   border-radius:10px;font-size:13px;opacity:0;pointer-events:none;transition:opacity .25s;z-index:9}
 #toast.show{opacity:.95}
@@ -273,7 +287,7 @@ footer.foot{margin-top:1.8rem;padding-top:1rem;border-top:1px solid var(--line);
 .browse summary:hover{color:var(--accent)}
 .browse .node{display:inline-flex;gap:.45rem;align-items:baseline;flex-wrap:wrap}
 .browse .node .t{font-size:12px;color:#A79E92}
-.kv{display:grid;grid-template-columns:88px 1fr;gap:.35rem .8rem;font-size:13.5px;margin:.6rem 0 0}
+.kv{display:grid;grid-template-columns:76px 1fr;gap:.28rem .8rem;font-size:13px;margin:.7rem 0 0;padding-top:.6rem;border-top:1px solid var(--line)}
 .kv dt{color:var(--muted)}
 .kv dd{margin:0;color:#3C3730}
 .defbox{white-space:pre-wrap;background:#F8F5EF;border:1px solid var(--line);border-radius:10px;
@@ -644,6 +658,11 @@ SEARCH_HTML = """<!doctype html><html lang="zh"><head><meta charset="utf-8">
     </div>
   </div>
 </div>
+<dialog id="cardModal">
+  <div class="dlg-head"><span class="hint" style="margin:0">卡片详情</span>
+    <button class="xbtn" title="关闭" onclick="document.getElementById('cardModal').close()">×</button></div>
+  <div id="modalBody"></div>
+</dialog>
 <footer class="foot">结果来自知识库快照（材料，非硬规则）· 有疑问找对应 owner</footer>
 </div>
 <script>
@@ -687,7 +706,7 @@ async function go(){
       return;
     }
     $('summary').textContent = '共 '+hits.length+' 条结果（关键词：'+esc(d.query)+'）';
-    $('box').innerHTML = hits.map(h=>'<div class="card hit">'
+    $('box').innerHTML = hits.map(h=>'<div class="card hit" data-goto="'+h.id+'" title="点击看详情">'
       + '<h3>'+esc(h.name||h.id)+'</h3>'
       + '<div class="meta"><span class="badge type">'+esc(h.type||'')+'</span>'
       + '<span>'+esc(h.path||h.id)+'</span>'
@@ -725,37 +744,58 @@ async function loadTree(){
     treeLoaded = true;
   }catch(e){ $('treeHint').textContent = '加载失败：'+e.message; }
 }
-async function openCard(id){
-  document.querySelectorAll('#tree summary.sel').forEach(e=>e.classList.remove('sel'));
-  const cur = document.querySelector('#tree summary[data-id="'+id+'"]');
-  if(cur) cur.classList.add('sel');
+function cardHtml(d){
+  const c = d.card;
+  const src = (c.sources||[]).map(x=>x.doc||'').join('、');
+  const ev = c.evidence||{};
+  const rels = (d.edges||[]).map(r=>'<div>· '+esc(r.rel)+' → <b>'+esc(r.other_name||r.other)+'</b>'
+    + '<span class="t"> '+(r.by?('（'+esc(r.by)+' 审）'):'')+'</span></div>').join('') || '<span class="muted">无</span>';
+  const kids = (d.children||[]).map(x=>'<a href="#" data-goto="'+x.id+'">'+esc(x.name)+'</a>').join('、') || '<span class="muted">无</span>';
+  return '<div class="crumb"><span class="badge type">'+esc(c.type||'')+'</span>'
+    + '<span class="hint" style="margin:0">'+esc(c.id)+' · owner '+esc(c.owner||'')
+    + ' · '+esc(c.block||'')+' · '+esc(c.status||'')+'</span></div>'
+    + '<h3 style="margin:0 0 .55rem">'+esc(c.name)+'</h3>'
+    + (d.parent?('<p class="hint" style="margin:.2rem 0">上级：<a href="#" data-goto="'+d.parent.id+'">'+esc(d.parent.name)+'</a></p>'):'')
+    + (c.definition?('<div class="defbox">'+esc(c.definition)+'</div>'):'<p class="muted">这张卡没有定义（可能只有原文）。</p>')
+    + '<dl class="kv">'
+    + '<dt>来源</dt><dd>'+esc(src||'—')+(ev.src?('<br><span class="hint">'+esc(ev.src)+'</span>'):'')+'</dd>'
+    + '<dt>术语</dt><dd>'+esc((c.candidates||[]).join('、')||'—')+'</dd>'
+    + '<dt>下级</dt><dd>'+kids+'</dd>'
+    + '<dt>关系</dt><dd>'+rels+'</dd>'
+    + '</dl>';
+}
+async function openCard(id, modal){
+  if(!modal){
+    document.querySelectorAll('#tree summary.sel').forEach(e=>e.classList.remove('sel'));
+    const cur = document.querySelector('#tree summary[data-id="'+id+'"]');
+    if(cur) cur.classList.add('sel');
+  }
   try{
     const d = await api('/search/api/card?id='+encodeURIComponent(id));
-    const c = d.card;
-    const src = (c.sources||[]).map(x=>x.doc||'').join('、');
-    const ev = c.evidence||{};
-    const rels = (d.edges||[]).map(r=>'<div>· '+esc(r.rel)+' → <b>'+esc(r.other_name||r.other)+'</b>'
-      + '<span class="t"> '+(r.by?('（'+esc(r.by)+' 审）'):'')+'</span></div>').join('') || '<span class="muted">无</span>';
-    const kids = (d.children||[]).map(x=>'<a href="#" data-goto="'+x.id+'">'+esc(x.name)+'</a>').join('、') || '<span class="muted">无</span>';
-    $('detail').innerHTML = '<div class="crumb"><span class="badge type">'+esc(c.type||'')+'</span>'
-      + '<span class="hint" style="margin:0">'+esc(c.id)+' · owner '+esc(c.owner||'')
-      + ' · '+esc(c.block||'')+' · '+esc(c.status||'')+'</span></div>'
-      + '<h3 style="margin:0 0 .35rem">'+esc(c.name)+'</h3>'
-      + (d.parent?('<p class="hint" style="margin:.2rem 0">上级：<a href="#" data-goto="'+d.parent.id+'">'+esc(d.parent.name)+'</a></p>'):'')
-      + (c.definition?('<div class="defbox">'+esc(c.definition)+'</div>'):'<p class="muted">这张卡没有定义（可能只有原文）。</p>')
-      + '<dl class="kv">'
-      + '<dt>来源</dt><dd>'+esc(src||'—')+(ev.src?('<br><span class="hint">'+esc(ev.src)+'</span>'):'')+'</dd>'
-      + '<dt>术语</dt><dd>'+esc((c.candidates||[]).join('、')||'—')+'</dd>'
-      + '<dt>下级</dt><dd>'+kids+'</dd>'
-      + '<dt>关系</dt><dd>'+rels+'</dd>'
-      + '</dl>';
-  }catch(e){ $('detail').innerHTML = '<p class="err">'+esc(e.message)+'</p>'; }
+    if(modal){
+      $('modalBody').innerHTML = cardHtml(d);
+      $('cardModal').showModal();
+    }else{
+      $('detail').innerHTML = cardHtml(d);
+    }
+  }catch(e){
+    const msg = '<p class="err">'+esc(e.message)+'</p>';
+    if(modal){ $('modalBody').innerHTML = msg; $('cardModal').showModal(); }
+    else $('detail').innerHTML = msg;
+  }
 }
 document.addEventListener('click', e => {
   const link = e.target.closest('a[data-goto]');
-  if(link){ e.preventDefault(); openCard(link.dataset.goto); return; }
+  if(link){
+    e.preventDefault();
+    const inModal = !!e.target.closest('#cardModal');
+    openCard(link.dataset.goto, inModal);
+    return;
+  }
+  const hit = e.target.closest('.hit[data-goto]');
+  if(hit){ openCard(hit.dataset.goto, true); return; }
   const sum = e.target.closest('#tree summary[data-id]');
-  if(sum) openCard(sum.dataset.id);
+  if(sum){ openCard(sum.dataset.id, false); }
 });
 (async () => { try{ const d = await api('/search/api/me'); show(d.name); }catch(e){} })();
 </script></body></html>"""

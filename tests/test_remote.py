@@ -189,6 +189,23 @@ def test_search_login_and_query(tmp_path):
     assert client.post("/search/api/query", json={"q": "费控"}).status_code == 401
 
 
+def test_search_accepts_admin_token(tmp_path):
+    """管理员自己也要能进检索页（admin token 不是 tokens.json 里的一枚）。"""
+    from starlette.testclient import TestClient
+
+    from knowledger.remote import admin_app
+    store = _store(tmp_path)
+    kb = tmp_path / "kb"
+    (kb / "build").mkdir(parents=True)
+    (kb / "build" / "ontology.json").write_text(
+        '{"rewrite":{},"edges":[],"entities":[]}', encoding="utf-8")
+    client = TestClient(admin_app(store, "adm-secret", kb_root=str(kb)))
+
+    assert client.post("/search/api/login", json={"token": "adm-secret"}).status_code == 200
+    assert client.post("/search/api/query", json={"q": "x"}).status_code == 200
+    assert client.get("/search/api/me").json()["name"] == "管理员"
+
+
 def test_write_tools_list_is_stable():
     assert "knowledger_approve" in WRITE_TOOLS
     assert "knowledger_recall" not in WRITE_TOOLS

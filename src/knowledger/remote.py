@@ -851,13 +851,20 @@ def search_app(store: TokenStore, admin_token: str, kb_root, public_url: str = "
         return onto_cache["data"]
 
     def _token_of(request) -> str | None:
-        """cookie 里的 token 前缀 → store 里那枚 token（全串），顺便看有没有被撤销。"""
+        """cookie 里的 token 前缀 → 那枚 token（全串）。
+
+        两种都认：tokens.json 里签发的 token；以及 admin token（管理员自己也得能查）。
+        """
         ck = request.cookies.get(KB_COOKIE)
         prefix = _verify_kb_session(admin_token, ck) if ck else None
         if not prefix:
             return None
         hits = [t for t in store.list() if t.token.startswith(prefix)]
-        return hits[0].token if len(hits) == 1 else None
+        if len(hits) == 1:
+            return hits[0].token
+        if admin_token.startswith(prefix):
+            return admin_token
+        return None
 
     async def index(request):
         return HTMLResponse(SEARCH_HTML.replace("{FAVICON}", favicon_data_uri()).replace("{CSS}", BASE_CSS))
@@ -869,10 +876,14 @@ def search_app(store: TokenStore, admin_token: str, kb_root, public_url: str = "
             body = {}
         tok = str(body.get("token") or "").strip()
         hit = store.find(tok)
-        if hit is None:
+        if hit is not None:
+            name, role, used = hit.name, hit.role, hit.token
+        elif tok == admin_token:
+            name, role, used = "管理员", "admin", admin_token
+        else:
             return JSONResponse({"error": "token 不对或已被撤销"}, status_code=401)
-        resp = JSONResponse({"ok": True, "name": hit.name, "role": hit.role})
-        resp.set_cookie(KB_COOKIE, _issue_kb_session(admin_token, hit.token),
+        resp = JSONResponse({"ok": True, "name": name, "role": role})
+        resp.set_cookie(KB_COOKIE, _issue_kb_session(admin_token, used),
                         max_age=SESSION_TTL, httponly=True, samesite="strict", path="/search")
         return resp
 
@@ -886,7 +897,11 @@ def search_app(store: TokenStore, admin_token: str, kb_root, public_url: str = "
         if not tok:
             return JSONResponse({"error": "未登录"}, status_code=401)
         hit = store.find(tok)
-        return JSONResponse({"name": hit.name if hit else "", "role": hit.role if hit else ""})
+        if hit is not None:
+            return JSONResponse({"name": hit.name, "role": hit.role})
+        if tok == admin_token:
+            return JSONResponse({"name": "管理员", "role": "admin"})
+        return JSONResponse({"name": "", "role": ""})
 
     def _tree(onto):
         """按 contains 边把 783 张卡组织成树（父 = other，子 = from）。"""

@@ -254,6 +254,11 @@ pre{white-space:pre-wrap;background:#F4F1EA;border:1px solid var(--line);border-
 .hit h3{margin:0 0 .15rem;font-size:16.5px;font-weight:650}
 .hit .meta{color:#5E564E;font-size:12.5px;display:flex;gap:.55rem;flex-wrap:wrap;align-items:center}
 .hit .def{margin:.5rem 0 0;color:#3C3730}
+.rawbox{margin:.6rem 0 0;border:1px solid var(--line);border-radius:10px;background:#FBF9F5;overflow:hidden}
+.rawhead{padding:.45rem .7rem;font-size:12.5px;color:var(--muted);border-bottom:1px solid var(--line);
+  background:#F4F1EA;word-break:break-all}
+.rawbox pre{margin:0;max-height:300px;overflow:auto;background:transparent;border:0;border-radius:0;padding:.6rem .7rem}
+.rawbox button{margin:.5rem .7rem .7rem}
 .login{max-width:400px;margin:5vh auto}
 #box{display:grid;grid-template-columns:repeat(auto-fill,minmax(470px,1fr));gap:.8rem;align-items:start}
 #box>.card{margin:0}
@@ -761,13 +766,27 @@ function cardHtml(d){
     + ' · '+esc(c.block||'')+' · '+esc(c.status||'')+'</span></div>'
     + '<h3 style="margin:0 0 .55rem">'+esc(c.name)+'</h3>'
     + (d.parent?('<p class="hint" style="margin:.2rem 0">上级：<a href="#" data-goto="'+d.parent.id+'">'+esc(d.parent.name)+'</a></p>'):'')
-    + (c.definition?('<div class="defbox">'+esc(c.definition)+'</div>'):'<p class="muted">这张卡没有定义（可能只有原文）。</p>')
+    + (c.definition?('<div class="defbox">'+esc(c.definition)+'</div>'):'')
+    + (c.raw_preview?('<div class="rawbox" id="rawbox-'+esc(c.id)+'"><div class="rawhead">原文（源文件：'+esc(c.src||'')+'）</div><pre>'+esc(c.raw_preview)+'</pre><button class="ghost mini" data-raw-src="'+esc(c.src)+'" data-raw-id="'+esc(c.id)+'">展开全文</button></div>'):'')
     + '<dl class="kv">'
     + '<dt>来源</dt><dd>'+esc(src||'—')+(ev.src?('<br><span class="hint">'+esc(ev.src)+'</span>'):'')+'</dd>'
     + '<dt>术语</dt><dd>'+esc((c.candidates||[]).join('、')||'—')+'</dd>'
     + '<dt>下级</dt><dd>'+kids+'</dd>'
     + '<dt>关系</dt><dd>'+rels+'</dd>'
     + '</dl>';
+}
+async function loadRaw(src, cid){
+  const box = document.getElementById('rawbox-'+cid);
+  if(!box) return;
+  try{
+    const r = await fetch('/search/api/raw?path='+encodeURIComponent(src), {credentials:'same-origin'});
+    if(!r.ok) throw new Error('HTTP '+r.status);
+    const txt = await r.text();
+    const pre = box.querySelector('pre');
+    pre.textContent = txt;
+    const btn = box.querySelector('button');
+    if(btn) btn.remove();
+  }catch(e){ box.querySelector('pre').textContent = '读不了原文：'+e.message; }
 }
 async function openCard(id, modal){
   if(!modal){
@@ -790,6 +809,8 @@ async function openCard(id, modal){
   }
 }
 document.addEventListener('click', e => {
+  const rawBtn = e.target.closest('button[data-raw-src]');
+  if(rawBtn){ e.preventDefault(); loadRaw(rawBtn.getAttribute('data-raw-src'), rawBtn.getAttribute('data-raw-id')); return; }
   const link = e.target.closest('a[data-goto]');
   if(link){
     e.preventDefault();
@@ -834,7 +855,7 @@ def search_app(store: TokenStore, admin_token: str, kb_root, public_url: str = "
     from pathlib import Path
 
     from starlette.applications import Starlette
-    from starlette.responses import HTMLResponse, JSONResponse
+    from starlette.responses import HTMLResponse, JSONResponse, Response
     from starlette.routing import Route
 
     root = Path(kb_root)
@@ -854,6 +875,27 @@ def search_app(store: TokenStore, admin_token: str, kb_root, public_url: str = "
             except (OSError, json.JSONDecodeError):
                 onto_cache["data"] = None
         return onto_cache["data"]
+
+    def _raw_path(rel: str):
+        """raw 相对路径 → 绝对路径；越界（../）一律拒绝。"""
+        if not rel or not rel.startswith("raw/"):
+            return None
+        p = (root / rel).resolve()
+        try:
+            p.relative_to(root.resolve())
+        except ValueError:
+            return None
+        return p if p.exists() and p.is_file() else None
+
+    def _raw_preview(rel: str, limit: int = 1200) -> str:
+        p = _raw_path(rel)
+        if not p:
+            return ""
+        try:
+            txt = p.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return ""
+        return txt[:limit]
 
     def _token_of(request) -> str | None:
         """cookie 里的 token 前缀 → 那枚 token（全串）。
@@ -979,7 +1021,24 @@ def search_app(store: TokenStore, admin_token: str, kb_root, public_url: str = "
                              "at": (ed.get("review") or {}).get("at")})
         card = dict(e)
         card["candidates"] = [c.get("title") for c in (e.get("candidates") or [])][:12]
+        src = (e.get("evidence") or {}).get("src") or ""
+        card["src"] = src
+        card["raw_preview"] = _raw_preview(src)
         return JSONResponse({"card": card, "parent": parent, "children": children, "edges": rels})
+
+    async def api_raw(request):
+        """原文全文：按相对路径读 raw/ 下的文件（登录后）。"""
+        if not _token_of(request):
+            return JSONResponse({"error": "未登录或 token 已被撤销"}, status_code=401)
+        rel = request.query_params.get("path", "")
+        p = _raw_path(rel)
+        if not p:
+            return JSONResponse({"error": "找不到这个源文件"}, status_code=404)
+        try:
+            txt = p.read_text(encoding="utf-8", errors="replace")
+        except OSError as e:
+            return JSONResponse({"error": f"读不了：{e}"}, status_code=500)
+        return Response(txt, media_type="text/plain; charset=utf-8")
 
     async def api_query(request):
         if not _token_of(request):
@@ -1011,4 +1070,5 @@ def search_app(store: TokenStore, admin_token: str, kb_root, public_url: str = "
         Route("/map", endpoint=map_page),
         Route("/map/", endpoint=map_page),
         Route("/search/api/card", endpoint=api_card),
+        Route("/search/api/raw", endpoint=api_raw),
     ])

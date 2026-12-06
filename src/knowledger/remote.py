@@ -777,7 +777,7 @@ function cardHtml(d){
     + '<h3 style="margin:0 0 .55rem">'+esc(c.name)+'</h3>'
     + (d.parent?('<p class="hint" style="margin:.2rem 0">上级：<a href="#" data-goto="'+d.parent.id+'">'+esc(d.parent.name)+'</a></p>'):'')
     + (c.definition?('<div class="defbox">'+esc(c.definition)+'</div>'):'')
-    + (c.raw_preview?('<div class="rawbox" id="rawbox-'+esc(c.id)+'"><div class="rawhead">原文（源文件：'+esc(c.src||'')+'）</div><div class="rawcontent" data-raw-id="'+esc(c.id)+'">'+c.raw_preview+'</div><button class="ghost mini" data-raw-src="'+esc(c.src)+'" data-raw-id="'+esc(c.id)+'">展开全文</button></div>'):'')
+    + (c.raw_preview?('<div class="rawbox" id="rawbox-'+esc(c.id)+'"><div class="rawhead">原文（源文件：'+esc(c.src||'')+'）</div><div class="rawcontent" data-raw-id="'+esc(c.id)+'">'+c.raw_preview+'</div><button class="ghost mini" data-raw-src="'+esc(c.src)+'" data-raw-id="'+esc(c.id)+'">展开全文</button></div>':(c.raw_note?('<p class="hint" style="margin:.5rem 0 0">'+esc(c.raw_note)+'</p>'):''))
     + '<dl class="kv">'
     + '<dt>来源</dt><dd>'+esc(src||'—')+(ev.src?('<br><span class="hint">'+esc(ev.src)+'</span>'):'')+'</dd>'
     + '<dt>术语</dt><dd>'+esc((c.candidates||[]).join('、')||'—')+'</dd>'
@@ -901,13 +901,37 @@ def search_app(store: TokenStore, admin_token: str, kb_root, public_url: str = "
             return None
         return p if p.exists() and p.is_file() else None
 
-    def _raw_preview(rel: str, limit: int = 1200) -> str:
+    BINARY_EXT = {".doc", ".docx", ".xlsx", ".xls", ".ppt", ".pptx", ".pdf",
+                  ".jpg", ".jpeg", ".png", ".gif", ".zip", ".gz"}
+
+    def _raw_text(rel: str) -> tuple[str, str]:
+        """读源文件 → (正文, 说明)。二进制/未抽正文的给说明，别给人看乱码。"""
         p = _raw_path(rel)
         if not p:
-            return ""
+            return "", "找不到源文件"
+        side = None
+        if p.suffix.lower() in (".docx", ".doc", ".pdf", ".xlsx"):
+            cand = p.with_suffix(p.suffix + ".md")     # 旁车：xxx.docx.md
+            if cand.exists():
+                side = cand
+        target = side or p
+        if target.suffix.lower() in BINARY_EXT:
+            return "", f"「{target.name}」是二进制格式，没有正文可展示" \
+                       + ("（已找到旁车 .md，但也没正文）" if side else "（需先 OCR/转 Markdown）")
         try:
-            txt = p.read_text(encoding="utf-8", errors="replace")
-        except OSError:
+            data = target.read_bytes()
+        except OSError as e:
+            return "", f"读不了：{e}"
+        if b"\x00" in data[:4096]:
+            return "", f"「{target.name}」是二进制内容，没有正文可展示"
+        txt = data.decode("utf-8", errors="replace")
+        if txt and txt.count("\ufffd") > len(txt) * 0.05:
+            return "", f"「{target.name}」不是文本（编码或格式问题），没有正文可展示"
+        return txt, ""
+
+    def _raw_preview(rel: str, limit: int = 1200) -> str:
+        txt, _note = _raw_text(rel)
+        if not txt:
             return ""
         from .md_render import render
         return render(txt[:limit])
@@ -1038,7 +1062,9 @@ def search_app(store: TokenStore, admin_token: str, kb_root, public_url: str = "
         card["candidates"] = [c.get("title") for c in (e.get("candidates") or [])][:12]
         src = (e.get("evidence") or {}).get("src") or ""
         card["src"] = src
-        card["raw_preview"] = _raw_preview(src)
+        _txt, note = _raw_text(src)
+        card["raw_note"] = note
+        card["raw_preview"] = _raw_preview(src) if not note else "" 
         return JSONResponse({"card": card, "parent": parent, "children": children, "edges": rels})
 
     async def api_raw(request):
@@ -1049,10 +1075,9 @@ def search_app(store: TokenStore, admin_token: str, kb_root, public_url: str = "
         p = _raw_path(rel)
         if not p:
             return JSONResponse({"error": "找不到这个源文件"}, status_code=404)
-        try:
-            txt = p.read_text(encoding="utf-8", errors="replace")
-        except OSError as e:
-            return JSONResponse({"error": f"读不了：{e}"}, status_code=500)
+        txt, note = _raw_text(rel)
+        if note:
+            return JSONResponse({"error": note}, status_code=404)
         from .md_render import render
         return JSONResponse({"html": render(txt)})
 

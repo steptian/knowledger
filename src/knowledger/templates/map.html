@@ -42,9 +42,10 @@ button.mini{font-size:12.5px;padding:.28rem .6rem;border-radius:8px}
 a{color:#9A5F0C;text-decoration:underline;text-underline-offset:3px}
 /* 右侧抽屉：点条目才出来，图就能占满整行 → 旭日更大 */
 #scrim{position:fixed;inset:0;background:rgba(35,32,28,.28);display:none;z-index:8}
-#drawer{position:fixed;top:0;right:0;height:100%;width:min(460px,94vw);background:var(--surface);
+#drawer{position:fixed;top:0;right:0;height:100%;width:min(700px,96vw);background:var(--surface);
   border-left:1px solid var(--line);box-shadow:-12px 0 40px rgba(35,32,28,.16);z-index:9;
   display:none;flex-direction:column}
+#drawer.wide{width:min(1240px,98vw)}
 #drawer.open{display:flex}
 #drawerHead{display:flex;align-items:center;justify-content:space-between;gap:1rem;
   padding:.8rem 1rem;border-bottom:1px solid var(--line);background:#FBF8F2}
@@ -105,7 +106,10 @@ a{color:#9A5F0C;text-decoration:underline;text-underline-offset:3px}
 <div id="scrim"></div>
 <aside id="drawer">
   <div id="drawerHead"><span class="hint" style="margin:0">卡片详情</span>
-    <button class="xbtn" title="关闭" id="btnClose">×</button></div>
+    <span>
+      <button class="ghost mini" id="btnWide">全屏</button>
+      <button class="xbtn" title="关闭" id="btnClose">×</button>
+    </span></div>
   <div id="drawerBody"></div>
 </aside>
 <div class="tip" id="tip"></div>
@@ -335,6 +339,9 @@ async function openCard(id){
     if(!(d.children||[]).length) kidsBox.textContent = '无';
     kv('下级', kidsBox);
     body.appendChild(dl);
+    if(c.raw_note && !c.raw_preview){
+      body.appendChild(el('p', {cls:'hint', text: c.raw_note}));
+    }
     if(c.raw_preview){
       const raw = el('div', {cls:'rawbox'});
       raw.appendChild(el('div', {cls:'rawhead', text: '原文（源文件：' + (c.src||'') + '）'}));
@@ -375,6 +382,11 @@ document.getElementById('tabTree').addEventListener('click', () => switchView('t
 document.getElementById('btnExpand').addEventListener('click', () => { DATA.nodes.forEach(n => treeOpen.add(n.id)); drawTree(); });
 document.getElementById('btnCollapse').addEventListener('click', () => { treeOpen = new Set(); allRoots.forEach(r => treeOpen.add(r)); drawTree(); });
 document.getElementById('btnClose').addEventListener('click', closeDrawer);
+document.getElementById('btnWide').addEventListener('click', function(){
+  const d = document.getElementById('drawer');
+  d.classList.toggle('wide');
+  this.textContent = d.classList.contains('wide') ? '收窄' : '全屏';
+});
 document.getElementById('scrim').addEventListener('click', closeDrawer);
 document.addEventListener('keydown', e => { if(e.key === 'Escape') closeDrawer(); });
 (function(){

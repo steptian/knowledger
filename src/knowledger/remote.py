@@ -212,8 +212,9 @@ pre{padding:.7rem;overflow:auto;white-space:pre-wrap}
 <div id="login">
   <h2>登录</h2>
   <p class="err" id="loginerr"></p>
-  <input id="pwd" placeholder="admin token" size="34" type="password">
+  <input id="pwd" placeholder="admin token" size="34" type="password" onkeydown="if(event.key==='Enter')login()">
   <button onclick="login()">进入</button>
+  <button onclick="document.getElementById('pwd').type=(document.getElementById('pwd').type==='password'?'text':'password')">显示/隐藏</button>
   <p class="tip">admin token 在服务器 <code>/data/knowledger/admin_token</code>；本机副本 <code>~/.pi/agent/knowledger-admin.token</code></p>
 </div>
 
@@ -239,17 +240,20 @@ function ok(m){ $('err').textContent = ''; $('newtok').textContent = m || ''; }
 async function api(path, opt={}){
   const r = await fetch(path, {credentials:'same-origin', ...opt,
     headers: {'Content-Type':'application/json', ...(opt.headers||{})}});
-  if(r.status === 401) throw new Error('需要登录');
   const d = await r.json().catch(()=>({error:'bad json'}));
-  if(!r.ok) throw new Error(d.error || r.status);
+  if(!r.ok) throw new Error(d.error || ('HTTP '+r.status));
   return d;
 }
 async function login(){
+  const raw = $('pwd').value.trim();
+  if(!raw){ $('loginerr').textContent = '先粘 admin token（服务器 /data/knowledger/admin_token）'; return; }
   try{
-    await api('/admin/api/login', {method:'POST', body: JSON.stringify({token: $('pwd').value.trim()})});
+    await api('/admin/api/login', {method:'POST', body: JSON.stringify({token: raw})});
     $('pwd').value='';
     show();
-  }catch(e){ $('loginerr').textContent = '登录失败：' + e.message; }
+  }catch(e){
+    $('loginerr').textContent = '登录失败：'+e.message+'（检查是否多粘了换行/空格，或用错了 token——要的是 admin token，不是列表里的 MCP token）';
+  }
 }
 async function logout(){
   await api('/admin/api/logout', {method:'POST'});
@@ -269,8 +273,8 @@ async function show(){
     if(d.url) $('url').textContent = d.url;
     err('');
   }catch(e){
-    if(/登录/.test(e.message)){ $('login').classList.remove('hide'); $('panel').classList.add('hide'); }
-    else err('加载失败：'+e.message);
+    $('login').classList.remove('hide'); $('panel').classList.add('hide');
+    err('未登录或加载失败：'+e.message);
   }
 }
 async function copy(text, label){

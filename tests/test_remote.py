@@ -109,6 +109,7 @@ def test_admin_login_sets_cookie_and_api_uses_it(tmp_path):
     from starlette.testclient import TestClient
 
     from knowledger.remote import admin_app
+
     store = _store(tmp_path)
     app = admin_app(store, "adm-secret", public_url="https://kb.example.com/mcp")
     client = TestClient(app)

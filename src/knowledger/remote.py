@@ -292,7 +292,7 @@ async function copyCfg(t){
 async function create(){
   try{
     const d = await api('/admin/api/tokens', {method:'POST', body: JSON.stringify({name:$('name').value, role:$('role').value})});
-    ok('已签发：'+d.name+'（'+(d.role==='full'?'全权':'只读')+'）\nBearer '+d.token);
+    ok('已签发：'+d.name+'（'+(d.role==='full'?'全权':'只读')+'）\\nBearer '+d.token);
     $('name').value=''; show();
   }catch(e){ err('签发失败：'+e.message); }
 }

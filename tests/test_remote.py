@@ -92,6 +92,24 @@ def test_role_gate_rejects_unknown_token(tmp_path):
     assert _status(gate, "not-a-real-token", {"method": "tools/list"}) == 401
 
 
+def test_admin_page_js_has_no_syntax_error(tmp_path):
+    """管理页 JS 语法错 → 整个脚本不执行 → 点任何按钮都没反应（2026-12-07 踩过）。"""
+    import re
+    import shutil
+    import subprocess
+
+    if not shutil.which("node"):
+        import pytest
+        pytest.skip("没装 node，跳过 JS 语法检查")
+    from knowledger.remote import ADMIN_HTML
+    m = re.search(r"<script>(.*?)</script>", ADMIN_HTML, re.S)
+    assert m, "页面里没有 <script>"
+    js = tmp_path / "admin.js"
+    js.write_text(m.group(1), encoding="utf-8")
+    r = subprocess.run(["node", "--check", str(js)], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+
+
 def test_write_tools_list_is_stable():
     assert "knowledger_approve" in WRITE_TOOLS
     assert "knowledger_recall" not in WRITE_TOOLS

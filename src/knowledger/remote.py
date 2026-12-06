@@ -189,123 +189,227 @@ def favicon_data_uri() -> str:
     return "data:image/svg+xml," + quote(FAVICON_SVG, safe="")
 
 
+BASE_CSS = """
+:root{
+  --bg:#FAF8F4; --surface:#FFFFFF; --ink:#23201C; --muted:#7A726A; --line:#E7E0D4;
+  --accent:#E8A33D; --accent-soft:#FBEED8; --danger:#B3402A; --radius:12px;
+}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{
+  background:var(--bg); color:var(--ink);
+  font:15px/1.7 -apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+  -webkit-font-smoothing:antialiased;
+}
+.wrap{max-width:900px;margin:0 auto;padding:1.6rem 1.25rem 3rem}
+header.top{display:flex;align-items:flex-end;justify-content:space-between;gap:1rem;margin-bottom:1.4rem}
+h1{font-size:23px;line-height:1.25;margin:0;letter-spacing:.2px}
+h2{font-size:14px;margin:1.8rem 0 .6rem;color:var(--muted);font-weight:600;letter-spacing:.6px;text-transform:uppercase}
+.sub{color:var(--muted);font-size:13px;margin:.35rem 0 0}
+.chip{display:inline-flex;align-items:center;gap:.35rem;background:var(--surface);border:1px solid var(--line);border-radius:9px;
+  padding:.3rem .7rem;font-size:12px;color:var(--muted);white-space:nowrap}
+.chip b{color:var(--ink);font-weight:600}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);
+  padding:.9rem 1rem;box-shadow:0 1px 2px rgba(35,32,28,.04)}
+.card+.card{margin-top:.7rem}
+label.field{display:block;font-size:13px;color:var(--muted);margin-bottom:.35rem}
+input[type=text],input[type=password],input:not([type]){
+  width:100%;font:inherit;color:var(--ink);background:var(--surface);
+  border:1px solid var(--line);border-radius:10px;padding:.6rem .8rem;transition:border-color .15s, box-shadow .15s;
+}
+input:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px rgba(232,163,61,.18)}
+input::placeholder{color:#B3ABA1}
+.row{display:flex;gap:.55rem;align-items:center;flex-wrap:wrap}
+.grow{flex:1 1 240px}
+button{font:inherit;font-weight:600;color:var(--ink);background:var(--accent);border:1px solid transparent;
+  border-radius:10px;padding:.55rem 1rem;cursor:pointer;transition:filter .15s, transform .05s}
+button:hover{filter:brightness(1.04)}
+button:active{transform:translateY(1px)}
+button.ghost{background:var(--surface);border-color:var(--line);color:var(--ink);font-weight:500}
+button.ghost:hover{border-color:var(--accent);background:var(--accent-soft)}
+button.danger{background:transparent;color:var(--danger);border-color:transparent;font-weight:500;padding:.35rem .5rem}
+button.danger:hover{background:#FBEEEB}
+button.mini{font-size:13px;padding:.35rem .7rem;border-radius:8px}
+table{width:100%;border-collapse:collapse;background:var(--surface);border:1px solid var(--line);
+  border-radius:var(--radius);overflow:hidden}
+th,td{text-align:left;padding:.65rem .8rem;border-bottom:1px solid var(--line);font-size:14px;vertical-align:top}
+th{background:#F6F2EA;color:var(--muted);font-weight:600;font-size:12.5px;letter-spacing:.4px}
+tr:last-child td{border-bottom:none}
+tr:hover td{background:#FBF8F2}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px;background:#F4F1EA;
+  padding:.15rem .38rem;border-radius:5px;color:#4A443C}
+pre{white-space:pre-wrap;background:#F4F1EA;border:1px solid var(--line);border-radius:10px;
+  padding:.85rem 1rem;font-size:12.5px;line-height:1.6;overflow:auto;max-height:340px}
+.badge{display:inline-block;padding:.12rem .5rem;border-radius:999px;font-size:12px;border:1px solid transparent}
+.badge.full{background:#E4F0E4;color:#2F6B37;border-color:#CDE3CE}
+.badge.readonly{background:#EFEBFA;color:#5A4B9B;border-color:#DED6F2}
+.badge.type{background:var(--accent-soft);color:#8A5D12;border-color:#F0DCB6}
+.err{color:var(--danger)}
+.ok{color:#2F6B37}
+.muted{color:var(--muted)}
+.hide{display:none!important}
+.hint{font-size:12.5px;color:var(--muted);margin:.45rem 0 0}
+.hit h3{margin:0 0 .15rem;font-size:16.5px;font-weight:650}
+.hit .meta{color:#5E564E;font-size:12.5px;display:flex;gap:.55rem;flex-wrap:wrap;align-items:center}
+.hit .def{margin:.5rem 0 0;color:#3C3730}
+.login{max-width:400px;margin:5vh auto}
+#toast{position:fixed;right:1rem;bottom:1rem;background:var(--ink);color:#F7F4EF;padding:.6rem .9rem;
+  border-radius:10px;font-size:13px;opacity:0;pointer-events:none;transition:opacity .25s;z-index:9}
+#toast.show{opacity:.95}
+footer.foot{margin-top:1.8rem;padding-top:1rem;border-top:1px solid var(--line);color:#A79E92;font-size:12px;text-align:center}
+.browse{display:grid;grid-template-columns:minmax(240px,320px) 1fr;gap:.9rem;align-items:start}
+.browse .tree{max-height:72vh;overflow:auto;padding:.7rem}
+.browse .detail{max-height:72vh;overflow:auto}
+.browse details{margin-left:.95rem;border-left:1px solid var(--line);padding-left:.55rem}
+.browse summary{cursor:pointer;padding:.35rem 0;list-style:none;border-radius:8px}
+.browse summary.sel{color:#8A5D12;font-weight:650;background:var(--accent-soft);padding-left:.45rem;border-radius:7px}
+.browse summary:hover{background:#F7F3EC}
+.browse .detail .crumb{display:flex;align-items:center;gap:.5rem;margin:0 0 .5rem}
+.browse summary::-webkit-details-marker{display:none}
+.browse summary::before{content:"▸";color:#B3ABA1;margin-right:.35rem;display:inline-block;transition:transform .15s}
+.browse details[open]>summary::before{transform:rotate(90deg)}
+.browse summary:hover{color:var(--accent)}
+.browse .node{display:inline-flex;gap:.45rem;align-items:baseline;flex-wrap:wrap}
+.browse .node .t{font-size:12px;color:#A79E92}
+.kv{display:grid;grid-template-columns:88px 1fr;gap:.35rem .8rem;font-size:13.5px;margin:.6rem 0 0}
+.kv dt{color:var(--muted)}
+.kv dd{margin:0;color:#3C3730}
+.defbox{white-space:pre-wrap;background:#F8F5EF;border:1px solid var(--line);border-radius:10px;
+  padding:.7rem .8rem;margin:.6rem 0 0;font-size:13.5px;max-height:320px;overflow:auto}
+@media (max-width:820px){
+  .browse{grid-template-columns:1fr}
+  .browse .tree{max-height:40vh}
+}
+@media (max-width:640px){
+  .wrap{padding:1.4rem .9rem 3rem}
+  header.top{flex-direction:column;align-items:flex-start}
+}
+"""
+
 ADMIN_HTML = """<!doctype html><html lang="zh"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
 <title>knowledger token 管理</title>
 <link rel="icon" type="image/svg+xml" href="{FAVICON}">
-<script>
-// 独立的小脚本：万一主脚本没加载成功（缓存旧版/语法错），按钮也能给个明确提示，而不是“点了没反应”
-function klFallback(name){
-  alert('页面版本过旧或脚本加载失败（'+name+'）。\\n请按 Cmd+Shift+R 强刷，或打开：'
-        + location.pathname + '?v=' + Date.now());
-}
-</script><style>
-body{font:14px/1.6 -apple-system,sans-serif;margin:2rem auto;max-width:920px;color:#222}
-h1{font-size:18px}h2{font-size:15px}
-table{border-collapse:collapse;width:100%;margin:1rem 0}
-th,td{border-bottom:1px solid #ddd;padding:.4rem .6rem;text-align:left;vertical-align:top}
-input,select,button{font:inherit;padding:.3rem .5rem;margin-right:.4rem}
-.badge{padding:.1rem .4rem;border-radius:3px;background:#eee;font-size:12px}
-.full{background:#d7e9d7}.readonly{background:#e8e2f3}
-.err{color:#b00}.ok{color:#070}
-code,pre{background:#f6f6f6;padding:.1rem .3rem;border-radius:3px;font-size:12px}
-pre{padding:.7rem;overflow:auto;white-space:pre-wrap}
-.tip{color:#666;font-size:12px}
-.hide{display:none}
-#login{max-width:420px;padding:1.2rem;border:1px solid #ddd;border-radius:6px;margin-top:3rem}
-</style></head><body>
-<h1>knowledger token 管理</h1>
-<p class="tip">端点 <code id="url">(加载中)</code> · 登录后：签发/撤销 token、一键复制 MCP 安装文本</p>
+<style>{CSS}</style>
+</head><body><div class="wrap">
+<header class="top">
+  <div>
+    <h1>knowledger token 管理</h1>
+    <p class="sub">签发 / 撤销访问令牌，一键复制 MCP 安装文本</p>
+  </div>
+  <span class="chip">端点 <b id="url">…</b></span>
+</header>
 
-<div id="login">
-  <h2>登录</h2>
-  <p class="err" id="loginerr"></p>
-  <input id="pwd" placeholder="admin token" size="34" type="password" onkeydown="if(event.key==='Enter')login()">
-  <button onclick="typeof login==='function'?login():klFallback('进入')">进入</button>
-  <button onclick="document.getElementById('pwd').type=(document.getElementById('pwd').type==='password'?'text':'password')">显示/隐藏</button>
-  <p class="tip">admin token 在服务器 <code>/data/knowledger/admin_token</code>；本机副本 <code>~/.pi/agent/knowledger-admin.token</code></p>
+<div id="login" class="card login">
+  <h2 style="margin-top:0">登录</h2>
+  <p class="hint">admin token：服务器 <code>/data/knowledger/admin_token</code> · 本机 <code>~/.pi/agent/knowledger-admin.token</code></p>
+  <div class="row" style="margin-top:.8rem">
+    <input class="grow" id="pwd" type="password" placeholder="粘贴 admin token" onkeydown="if(event.key==='Enter')login()">
+    <button onclick="login()">进入</button>
+    <button class="ghost" onclick="togglePwd()">显示</button>
+  </div>
+  <p class="err" id="loginerr" style="margin:.6rem 0 0"></p>
 </div>
 
 <div id="panel" class="hide">
-  <p>已登录 · <button onclick="typeof logout==='function'?logout():klFallback('退出')">退出</button></p>
-  <p class="err" id="err"></p>
+  <div class="card">
+    <div class="row" style="justify-content:space-between">
+      <div><b>已登录</b> <span class="muted" id="who"></span></div>
+      <button class="ghost mini" onclick="logout()">退出</button>
+    </div>
+  </div>
+
   <h2>签发新 token</h2>
-  <p><input id="name" placeholder="名字（如 张三）" size="20">
-  <select id="role"><option value="readonly">只读</option><option value="full">全权</option></select>
-  <button onclick="typeof create==='function'?create():klFallback('签发')">签发</button></p>
-  <p id="newtok" class="ok"></p>
+  <div class="card">
+    <div class="row">
+      <input class="grow" id="name" placeholder="持有人名字（如 张三）">
+      <select id="role" style="font:inherit;padding:.55rem .7rem;border-radius:10px;border:1px solid var(--line);background:var(--surface)">
+        <option value="readonly">只读</option><option value="full">全权</option>
+      </select>
+      <button onclick="create()">签发</button>
+    </div>
+    <p class="hint">只读 = 只能查知识库；全权 = 也能改（改动会回流到 codeup）。一人一枚，可随时撤销。</p>
+    <div id="newtok" class="card hide" style="margin:.8rem 0 0;background:var(--accent-soft);border-color:#F0DCB6"></div>
+  </div>
+
   <h2>现有 token</h2>
-  <table><tr><th>名字</th><th>角色</th><th>令牌</th><th>签发时间</th><th>操作</th></tr>
+  <table><thead><tr><th>名字</th><th>角色</th><th>令牌</th><th>签发时间</th><th></th></tr></thead>
   <tbody id="rows"></tbody></table>
-  <h2>安装文本模板（占位版）</h2>
+
+  <h2>安装文本模板</h2>
   <pre id="tpl"></pre>
 </div>
-
+<div id="toast"></div>
+</div>
 <script>
 const $ = id => document.getElementById(id);
-function err(m){ $('err').textContent = m; $('loginerr').textContent = ''; }
-function ok(m){ $('err').textContent = ''; $('newtok').textContent = m || ''; }
+function toast(msg){
+  const t = $('toast'); t.textContent = msg; t.classList.add('show');
+  clearTimeout(t._h); t._h = setTimeout(()=>t.classList.remove('show'), 2200);
+}
+function togglePwd(){ const p=$('pwd'); p.type = (p.type==='password'?'text':'password'); }
 async function api(path, opt={}){
   const r = await fetch(path, {credentials:'same-origin', ...opt,
-    headers: {'Content-Type':'application/json', ...(opt.headers||{})}});
+    headers:{'Content-Type':'application/json', ...(opt.headers||{})}});
   const d = await r.json().catch(()=>({error:'bad json'}));
   if(!r.ok) throw new Error(d.error || ('HTTP '+r.status));
   return d;
 }
 async function login(){
   const raw = $('pwd').value.trim();
-  if(!raw){ $('loginerr').textContent = '先粘 admin token（服务器 /data/knowledger/admin_token）'; return; }
+  if(!raw){ $('loginerr').textContent='先粘贴 admin token'; return; }
   try{
     await api('/admin/api/login', {method:'POST', body: JSON.stringify({token: raw})});
-    $('pwd').value='';
-    show();
+    $('pwd').value=''; show();
   }catch(e){
-    $('loginerr').textContent = '登录失败：'+e.message+'（检查是否多粘了换行/空格，或用错了 token——要的是 admin token，不是列表里的 MCP token）';
+    $('loginerr').textContent = '登录失败：'+e.message+'（检查是否多粘了换行，或用错了 token——要的是 admin token，不是列表里的 MCP token）';
   }
 }
 async function logout(){
-  await api('/admin/api/logout', {method:'POST'});
+  try{ await api('/admin/api/logout', {method:'POST'}); }catch(e){}
   $('panel').classList.add('hide'); $('login').classList.remove('hide');
 }
 async function show(){
   try{
     const d = await api('/admin/api/tokens');
     $('login').classList.add('hide'); $('panel').classList.remove('hide');
-    $('rows').innerHTML = d.tokens.map(t=>`<tr><td>${t.name}</td>
-      <td><span class="badge ${t.role}">${t.role==='full'?'全权':'只读'}</span></td>
-      <td><code>${t.token}</code></td><td>${t.created}</td>
-      <td><button onclick="copyToken('${t.token}')">复制 token</button>
-          <button onclick="copyCfg('${t.token}')">复制 MCP 配置</button>
-          <button onclick="revoke('${t.token}')">撤销</button></td></tr>`).join('');
+    $('rows').innerHTML = d.tokens.map(t=>'<tr><td><b>'+esc(t.name)+'</b></td>'
+      + '<td><span class="badge '+t.role+'">'+(t.role==='full'?'全权':'只读')+'</span></td>'
+      + '<td><code>'+esc(t.token)+'</code></td><td class="muted">'+esc(t.created)+'</td>'
+      + '<td style="white-space:nowrap">'
+      + '<button class="ghost mini" onclick="copyToken(`'+t.token+'`)">复制 token</button> '
+      + '<button class="mini" onclick="copyCfg(`'+t.token+'`)">复制 MCP 配置</button> '
+      + '<button class="danger mini" onclick="revoke(`'+t.token+'`)">撤销</button></td></tr>').join('')
+      || '<tr><td colspan="5" class="muted">还没有 token</td></tr>';
     if(d.template) $('tpl').textContent = d.template;
     if(d.url) $('url').textContent = d.url;
-    err('');
   }catch(e){
     $('login').classList.remove('hide'); $('panel').classList.add('hide');
-    err('未登录或加载失败：'+e.message);
+    $('loginerr').textContent = '未登录或加载失败：'+e.message;
   }
 }
+function esc(s){ return String(s==null?'':s).replace(/[&<>"]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
 async function copy(text, label){
-  try{ await navigator.clipboard.writeText(text); ok('已复制'+label); }
-  catch(e){ ok('复制失败，请手动选中：'+text.slice(0,80)); }
+  try{ await navigator.clipboard.writeText(text); toast('已复制'+label); }
+  catch(e){
+    const ta=document.createElement('textarea'); ta.value=text; document.body.appendChild(ta); ta.select();
+    try{ document.execCommand('copy'); toast('已复制'+label); }catch(e2){ toast('复制失败，请手动选中'); }
+    ta.remove();
+  }
 }
-async function copyToken(t){
-  const d = await api('/admin/api/tokens/'+encodeURIComponent(t));
-  await copy(d.token, ' token');
-}
-async function copyCfg(t){
-  const d = await api('/admin/api/tokens/'+encodeURIComponent(t));
-  await copy(d.config, ' MCP 配置');
-}
+async function copyToken(t){ const d = await api('/admin/api/tokens/'+encodeURIComponent(t)); await copy(d.token, ' token'); }
+async function copyCfg(t){ const d = await api('/admin/api/tokens/'+encodeURIComponent(t)); await copy(d.config, ' MCP 配置'); }
 async function create(){
   try{
     const d = await api('/admin/api/tokens', {method:'POST', body: JSON.stringify({name:$('name').value, role:$('role').value})});
-    ok('已签发：'+d.name+'（'+(d.role==='full'?'全权':'只读')+'）\\nBearer '+d.token);
-    $('name').value=''; show();
-  }catch(e){ err('签发失败：'+e.message); }
+    const box=$('newtok'); box.classList.remove('hide');
+    box.innerHTML = '<b>已签发：'+esc(d.name)+'（'+(d.role==='full'?'全权':'只读')+'）</b><br><code>'+esc(d.token)+'</code>';
+    $('name').value=''; show(); toast('已签发');
+  }catch(e){ toast('签发失败：'+e.message); }
 }
 async function revoke(t){
-  try{ await api('/admin/api/tokens/'+encodeURIComponent(t), {method:'DELETE'}); show(); }
-  catch(e){ err('撤销失败：'+e.message); }
+  try{ await api('/admin/api/tokens/'+encodeURIComponent(t), {method:'DELETE'}); show(); toast('已撤销'); }
+  catch(e){ toast('撤销失败：'+e.message); }
 }
 show();
 </script></body></html>"""
@@ -314,16 +418,16 @@ SESSION_COOKIE = "kl_admin_session"
 SESSION_TTL = 1800   # 30 分钟
 
 
-def _sign(secret: str, expiry: int) -> str:
+def _sign(secret: str, payload: str) -> str:
     import hashlib
     import hmac
-    return hmac.new(secret.encode(), str(expiry).encode(), hashlib.sha256).hexdigest()[:32]
+    return hmac.new(secret.encode(), str(payload).encode(), hashlib.sha256).hexdigest()[:32]
 
 
 def _make_session(secret: str, ttl: int = SESSION_TTL) -> str:
     import time
     exp = int(time.time()) + ttl
-    return f"{exp}.{_sign(secret, exp)}"
+    return f"{exp}.{_sign(secret, str(exp))}"
 
 
 def _check_session(secret: str, value: str) -> bool:
@@ -336,7 +440,7 @@ def _check_session(secret: str, value: str) -> bool:
         return False
     if exp < time.time():
         return False
-    return hmac.compare_digest(sig, _sign(secret, exp))
+    return hmac.compare_digest(sig, _sign(secret, str(exp)))
 
 
 def _client_config(public_url: str, token: str) -> str:
@@ -359,7 +463,8 @@ def _client_config(public_url: str, token: str) -> str:
     return "\n".join(lines).strip()
 
 
-def admin_app(store: TokenStore, admin_token: str, public_url: str = "", secure_cookie: bool = False):
+def admin_app(store: TokenStore, admin_token: str, public_url: str = "", secure_cookie: bool = False,
+              kb_root: str | None = None):
     """Starlette app：管理界面 + 管理 API。
 
     登录：POST /admin/api/login {token} → 校验通过发 30 分钟 session cookie（httponly）。
@@ -385,7 +490,7 @@ def admin_app(store: TokenStore, admin_token: str, public_url: str = "", secure_
         if request.query_params.get("v") != ver:
             from starlette.responses import RedirectResponse
             return RedirectResponse(f"/admin/?v={ver}", status_code=302)
-        return HTMLResponse(ADMIN_HTML.replace("{FAVICON}", favicon_data_uri()))
+        return HTMLResponse(ADMIN_HTML.replace("{FAVICON}", favicon_data_uri()).replace("{CSS}", BASE_CSS))
 
     async def api_login(request):
         try:
@@ -458,7 +563,7 @@ def admin_app(store: TokenStore, admin_token: str, public_url: str = "", secure_
         store.revoke(tok.token)
         return JSONResponse({"revoked": True})
 
-    return Starlette(routes=[
+    routes = [
         Route("/admin", endpoint=index),
         Route("/admin/", endpoint=index),
         Route("/admin/api/login", endpoint=api_login, methods=["POST"]),
@@ -467,4 +572,367 @@ def admin_app(store: TokenStore, admin_token: str, public_url: str = "", secure_
         Route("/admin/api/tokens", endpoint=api_create, methods=["POST"]),
         Route("/admin/api/tokens/{token}", endpoint=api_detail),
         Route("/admin/api/tokens/{token}", endpoint=api_revoke, methods=["DELETE"]),
+    ]
+    if kb_root:
+        # 网页检索（给人用）跟管理端同进程同端口
+        routes += search_app(store, admin_token, kb_root, public_url).routes
+    return Starlette(routes=routes)
+
+
+# ---------------- 网页检索（给人用） ----------------
+
+KB_COOKIE = "kl_kb_session"
+
+SEARCH_HTML = """<!doctype html><html lang="zh"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>正也知识库 · 检索</title>
+<link rel="icon" type="image/svg+xml" href="{FAVICON}">
+<style>{CSS}</style>
+</head><body><div class="wrap">
+<header class="top">
+  <div>
+    <h1>正也 / 销讯通 知识库</h1>
+    <p class="sub">产品功能、业务场景、市场素材 —— 只读检索</p>
+  </div>
+</header>
+
+<div id="login" class="card login">
+  <h2 style="margin-top:0">登录</h2>
+  <p class="hint">用管理员发给你的 token 登录（只读的也行）。</p>
+  <div class="row" style="margin-top:.8rem">
+    <input class="grow" id="pwd" type="password" placeholder="粘贴你的 token" onkeydown="if(event.key==='Enter')login()">
+    <button onclick="login()">进入</button>
+    <button class="ghost" onclick="togglePwd()">显示</button>
+  </div>
+  <p class="err" id="loginerr" style="margin:.6rem 0 0"></p>
+</div>
+
+<div id="main" class="hide">
+  <div class="row" style="margin-bottom:.9rem">
+    <button class="ghost mini" id="tabSearch" onclick="switchTab('search')">检索</button>
+    <button class="ghost mini" id="tabBrowse" onclick="switchTab('browse')">浏览全库</button>
+    <span class="grow"></span>
+    <span class="chip" style="padding:.2rem .6rem">只读 · <b id="whoTop"></b></span>
+    <button class="ghost mini" onclick="logout()">退出</button>
+  </div>
+
+  <div id="viewSearch">
+    <div class="card">
+      <div class="row">
+        <input class="grow" id="q" placeholder="功能名、业务场景、市场素材…" onkeydown="if(event.key==='Enter')go()">
+        <button onclick="go()">搜索</button>
+      </div>
+      <p class="hint" style="margin:.35rem 0 0">搜不到？切到「浏览全库」按系统翻。</p>
+    </div>
+    <div id="summary" class="hint" style="margin:1.1rem 0 .3rem"></div>
+    <div id="box"></div>
+  </div>
+
+  <div id="viewBrowse" class="hide">
+    <div class="card">
+      <p class="hint" style="margin:0" id="treeHint">加载中…</p>
+    </div>
+    <div class="browse">
+      <div class="card tree" id="tree"></div>
+      <div class="card detail" id="detail">
+        <p class="muted" style="margin:0 0 .3rem">卡片详情</p>
+        <p class="hint" style="margin:0">点左边的条目，这里会显示完整定义、来源、下级和相关关系。</p>
+      </div>
+    </div>
+  </div>
+</div>
+<footer class="foot">结果来自知识库快照（材料，非硬规则）· 有疑问找对应 owner</footer>
+</div>
+<script>
+const $ = id => document.getElementById(id);
+function esc(s){ return String(s==null?'':s).replace(/[&<>"]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+function togglePwd(){ const p=$('pwd'); p.type = (p.type==='password'?'text':'password'); }
+async function api(path, opt={}){
+  const r = await fetch(path, {credentials:'same-origin', ...opt,
+    headers:{'Content-Type':'application/json', ...(opt.headers||{})}});
+  const d = await r.json().catch(()=>({error:'bad json'}));
+  if(!r.ok) throw new Error(d.error || ('HTTP '+r.status));
+  return d;
+}
+async function login(){
+  const t = $('pwd').value.trim();
+  if(!t){ $('loginerr').textContent='先粘贴你的 token'; return; }
+  try{
+    const d = await api('/search/api/login', {method:'POST', body: JSON.stringify({token:t})});
+    $('pwd').value=''; show(d.name);
+  }catch(e){ $('loginerr').textContent='登录失败：'+e.message; }
+}
+async function logout(){
+  try{ await api('/search/api/logout', {method:'POST'}); }catch(e){}
+  $('main').classList.add('hide'); $('login').classList.remove('hide'); $('box').innerHTML='';
+}
+function show(name){
+  $('login').classList.add('hide'); $('main').classList.remove('hide');
+  $('who').textContent = name ? ('已登录：'+name+' · 只读检索，搜不到可以换个说法') : '';
+  $('whoTop').textContent = name || '';
+}
+async function go(){
+  const q = $('q').value.trim();
+  if(!q) return;
+  $('box').innerHTML = '<div class="card muted">搜索中…</div>';
+  $('summary').textContent = '';
+  try{
+    const d = await api('/search/api/query', {method:'POST', body: JSON.stringify({q})});
+    const hits = d.hits || [];
+    if(!hits.length){
+      $('box').innerHTML = '<div class="card muted">没命中。换个说法试试，比如直接输功能名（费控系统 / 市场活动 / 拜访签到）。</div>';
+      return;
+    }
+    $('summary').textContent = '共 '+hits.length+' 条结果（关键词：'+esc(d.query)+'）';
+    $('box').innerHTML = hits.map(h=>'<div class="card hit">'
+      + '<h3>'+esc(h.name||h.id)+'</h3>'
+      + '<div class="meta"><span class="badge type">'+esc(h.type||'')+'</span>'
+      + '<span>'+esc(h.path||h.id)+'</span>'
+      + '<span>owner '+esc(h.owner||'')+'</span>'
+      + '<span>'+esc(h.id)+'</span>'
+      + (h.versions&&h.versions.length?('<span>版本 '+esc(h.versions.join('/'))+'</span>'):'')
+      + '</div>'
+      + (h.definition?('<div class="def">'+esc(String(h.definition))+'</div>'):'')
+      + (h.src?('<div class="meta" style="margin-top:.5rem">来源 '+esc(h.src)+'</div>'):'')
+      + '</div>').join('');
+  }catch(e){
+    $('box').innerHTML = '<div class="card err">'+esc(e.message)+'</div>';
+  }
+}
+function switchTab(t){
+  $('viewSearch').classList.toggle('hide', t!=='search');
+  $('viewBrowse').classList.toggle('hide', t!=='browse');
+  $('tabSearch').className = 'ghost mini' + (t==='search' ? ' ' : '');
+  $('tabBrowse').className = 'ghost mini' + (t==='browse' ? ' ' : '');
+  if(t==='browse') loadTree();
+}
+function nodeHtml(n){
+  const kids = (n.children||[]).map(nodeHtml).join('');
+  return '<details><summary data-id="'+n.id+'"><span class="node"><b>'+esc(n.name||n.id)+'</b>'
+    + '<span class="t">'+esc(n.type||'')+'</span></span></summary>'
+    + (kids || '<div class="hint" style="margin:.2rem 0 .4rem 1rem">（无下级）</div>')+'</details>';
+}
+let treeLoaded = false;
+async function loadTree(){
+  if(treeLoaded) return;
+  try{
+    const d = await api('/search/api/tree');
+    $('tree').innerHTML = d.roots.map(nodeHtml).join('') || '<p class="muted">空</p>';
+    $('treeHint').textContent = '共 '+d.total+' 张卡 · 点标题展开下级，再点条目看详情';
+    treeLoaded = true;
+  }catch(e){ $('treeHint').textContent = '加载失败：'+e.message; }
+}
+async function openCard(id){
+  document.querySelectorAll('#tree summary.sel').forEach(e=>e.classList.remove('sel'));
+  const cur = document.querySelector('#tree summary[data-id="'+id+'"]');
+  if(cur) cur.classList.add('sel');
+  try{
+    const d = await api('/search/api/card?id='+encodeURIComponent(id));
+    const c = d.card;
+    const src = (c.sources||[]).map(x=>x.doc||'').join('、');
+    const ev = c.evidence||{};
+    const rels = (d.edges||[]).map(r=>'<div>· '+esc(r.rel)+' → <b>'+esc(r.other_name||r.other)+'</b>'
+      + '<span class="t"> '+(r.by?('（'+esc(r.by)+' 审）'):'')+'</span></div>').join('') || '<span class="muted">无</span>';
+    const kids = (d.children||[]).map(x=>'<a href="#" data-goto="'+x.id+'">'+esc(x.name)+'</a>').join('、') || '<span class="muted">无</span>';
+    $('detail').innerHTML = '<div class="crumb"><span class="badge type">'+esc(c.type||'')+'</span>'
+      + '<span class="hint" style="margin:0">'+esc(c.id)+' · owner '+esc(c.owner||'')
+      + ' · '+esc(c.block||'')+' · '+esc(c.status||'')+'</span></div>'
+      + '<h3 style="margin:0 0 .35rem">'+esc(c.name)+'</h3>'
+      + (d.parent?('<p class="hint" style="margin:.2rem 0">上级：<a href="#" data-goto="'+d.parent.id+'">'+esc(d.parent.name)+'</a></p>'):'')
+      + (c.definition?('<div class="defbox">'+esc(c.definition)+'</div>'):'<p class="muted">这张卡没有定义（可能只有原文）。</p>')
+      + '<dl class="kv">'
+      + '<dt>来源</dt><dd>'+esc(src||'—')+(ev.src?('<br><span class="hint">'+esc(ev.src)+'</span>'):'')+'</dd>'
+      + '<dt>术语</dt><dd>'+esc((c.candidates||[]).join('、')||'—')+'</dd>'
+      + '<dt>下级</dt><dd>'+kids+'</dd>'
+      + '<dt>关系</dt><dd>'+rels+'</dd>'
+      + '</dl>';
+  }catch(e){ $('detail').innerHTML = '<p class="err">'+esc(e.message)+'</p>'; }
+}
+document.addEventListener('click', e => {
+  const link = e.target.closest('a[data-goto]');
+  if(link){ e.preventDefault(); openCard(link.dataset.goto); return; }
+  const sum = e.target.closest('#tree summary[data-id]');
+  if(sum) openCard(sum.dataset.id);
+});
+(async () => { try{ const d = await api('/search/api/me'); show(d.name); }catch(e){} })();
+</script></body></html>"""
+
+
+def _issue_kb_session(secret: str, token: str, ttl: int = SESSION_TTL) -> str:
+    import time
+    exp = int(time.time()) + ttl
+    payload = f"{token[:8]}.{exp}"
+    return f"{payload}.{_sign(secret, payload)}"
+
+
+def _verify_kb_session(secret: str, value: str) -> str | None:
+    """校验搜索页 cookie → 返回 token 前缀（拿它去 store 里找那枚 token）。"""
+    import hmac
+    import time
+    try:
+        prefix, exp_s, sig = value.split(".", 2)
+        exp = int(exp_s)
+    except (ValueError, AttributeError):
+        return None
+    if exp < time.time():
+        return None
+    if not hmac.compare_digest(sig, _sign(secret, f"{prefix}.{exp_s}")):
+        return None
+    return prefix
+
+
+def search_app(store: TokenStore, admin_token: str, kb_root, public_url: str = ""):
+    """给人用的网页检索：用自己的知识库 token 登录 → 搜索（只读）。"""
+    from pathlib import Path
+
+    from starlette.applications import Starlette
+    from starlette.responses import HTMLResponse, JSONResponse
+    from starlette.routing import Route
+
+    root = Path(kb_root)
+    onto_cache: dict = {"mtime": 0.0, "data": None}
+
+    def _onto():
+        """读 build/ontology.json（按 mtime 缓存；编译产物不在就直接说没编译）。"""
+        import json
+        p = root / "build" / "ontology.json"
+        if not p.exists():
+            return None
+        mtime = p.stat().st_mtime
+        if onto_cache["data"] is None or onto_cache["mtime"] != mtime:
+            onto_cache["mtime"] = mtime
+            try:
+                onto_cache["data"] = json.loads(p.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                onto_cache["data"] = None
+        return onto_cache["data"]
+
+    def _token_of(request) -> str | None:
+        """cookie 里的 token 前缀 → store 里那枚 token（全串），顺便看有没有被撤销。"""
+        ck = request.cookies.get(KB_COOKIE)
+        prefix = _verify_kb_session(admin_token, ck) if ck else None
+        if not prefix:
+            return None
+        hits = [t for t in store.list() if t.token.startswith(prefix)]
+        return hits[0].token if len(hits) == 1 else None
+
+    async def index(request):
+        return HTMLResponse(SEARCH_HTML.replace("{FAVICON}", favicon_data_uri()).replace("{CSS}", BASE_CSS))
+
+    async def api_login(request):
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        tok = str(body.get("token") or "").strip()
+        hit = store.find(tok)
+        if hit is None:
+            return JSONResponse({"error": "token 不对或已被撤销"}, status_code=401)
+        resp = JSONResponse({"ok": True, "name": hit.name, "role": hit.role})
+        resp.set_cookie(KB_COOKIE, _issue_kb_session(admin_token, hit.token),
+                        max_age=SESSION_TTL, httponly=True, samesite="strict", path="/search")
+        return resp
+
+    async def api_logout(request):
+        resp = JSONResponse({"ok": True})
+        resp.delete_cookie(KB_COOKIE, path="/search")
+        return resp
+
+    async def api_me(request):
+        tok = _token_of(request)
+        if not tok:
+            return JSONResponse({"error": "未登录"}, status_code=401)
+        hit = store.find(tok)
+        return JSONResponse({"name": hit.name if hit else "", "role": hit.role if hit else ""})
+
+    def _tree(onto):
+        """按 contains 边把 783 张卡组织成树（父 = other，子 = from）。"""
+        ents = {e["id"]: e for e in onto["entities"]}
+        kids: dict = {}
+        parent: dict = {}
+        for ed in onto.get("edges", []):
+            if ed.get("rel") != "contains":
+                continue
+            f, o = ed.get("from"), ed.get("other")
+            if f in ents and o in ents:
+                kids.setdefault(o, []).append(f)
+                parent.setdefault(f, o)
+        def node(cid):
+            e = ents[cid]
+            return {"id": cid, "name": e.get("name"), "type": e.get("type"),
+                    "owner": e.get("owner"), "block": e.get("block"),
+                    "children": [node(c) for c in sorted(kids.get(cid, []),
+                                                         key=lambda x: (ents[x].get("name") or ""))]}
+        order = {"BigFeature": 0, "SubFeature": 1, "Scenario": 2, "Doc": 3,
+                 "Article": 4, "CustomerCase": 5, "Competitor": 6}
+        roots = [cid for cid in ents if cid not in parent]
+        roots.sort(key=lambda x: (order.get(ents[x].get("type") or "", 9),
+                                  ents[x].get("name") or ""))
+        return {"roots": [node(r) for r in roots], "total": len(ents)}
+
+    async def api_tree(request):
+        if not _token_of(request):
+            return JSONResponse({"error": "未登录或 token 已被撤销"}, status_code=401)
+        onto = _onto()
+        if onto is None:
+            return JSONResponse({"error": "知识库还没编译快照"}, status_code=503)
+        return JSONResponse(_tree(onto))
+
+    async def api_card(request):
+        if not _token_of(request):
+            return JSONResponse({"error": "未登录或 token 已被撤销"}, status_code=401)
+        onto = _onto()
+        if onto is None:
+            return JSONResponse({"error": "知识库还没编译快照"}, status_code=503)
+        cid = request.query_params.get("id", "")
+        ents = {e["id"]: e for e in onto["entities"]}
+        e = ents.get(cid)
+        if e is None:
+            return JSONResponse({"error": "没找到这张卡"}, status_code=404)
+        parent, children, rels = None, [], []
+        for ed in onto.get("edges", []):
+            if ed.get("rel") == "contains":
+                if ed.get("from") == cid and ed.get("other") in ents:
+                    parent = {"id": ed["other"], "name": ents[ed["other"]].get("name")}
+                if ed.get("other") == cid and ed.get("from") in ents:
+                    children.append({"id": ed["from"], "name": ents[ed["from"]].get("name")})
+            elif cid in (ed.get("from"), ed.get("other")):
+                other = ed.get("other") if ed.get("from") == cid else ed.get("from")
+                rels.append({"rel": ed.get("rel"), "other": other,
+                             "other_name": (ents.get(other) or {}).get("name"),
+                             "verdict": (ed.get("review") or {}).get("verdict"),
+                             "by": (ed.get("review") or {}).get("by"),
+                             "at": (ed.get("review") or {}).get("at")})
+        card = dict(e)
+        card["candidates"] = [c.get("title") for c in (e.get("candidates") or [])][:12]
+        return JSONResponse({"card": card, "parent": parent, "children": children, "edges": rels})
+
+    async def api_query(request):
+        if not _token_of(request):
+            return JSONResponse({"error": "未登录或 token 已被撤销"}, status_code=401)
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        q = str(body.get("q") or "").strip()
+        if not q:
+            return JSONResponse({"error": "搜什么？"}, status_code=400)
+        onto = _onto()
+        if onto is None:
+            return JSONResponse({"error": "知识库还没编译快照（服务器上跑一次 knowledger build）"}, status_code=503)
+        from . import compile as C
+        res = C.recall(onto, q, limit=int(body.get("limit") or 12))
+        from starlette.responses import Response
+        import json as _json
+        return Response(_json.dumps(res, ensure_ascii=False), media_type="application/json")
+
+    return Starlette(routes=[
+        Route("/search", endpoint=index),
+        Route("/search/", endpoint=index),
+        Route("/search/api/login", endpoint=api_login, methods=["POST"]),
+        Route("/search/api/logout", endpoint=api_logout, methods=["POST"]),
+        Route("/search/api/me", endpoint=api_me),
+        Route("/search/api/query", endpoint=api_query, methods=["POST"]),
+        Route("/search/api/tree", endpoint=api_tree),
+        Route("/search/api/card", endpoint=api_card),
     ])

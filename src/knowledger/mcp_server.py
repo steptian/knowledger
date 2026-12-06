@@ -384,8 +384,8 @@ def serve(root: str | None = None, http: bool = False, host: str = "127.0.0.1",
         import threading
 
         from .remote import admin_app
-        cfg = uvicorn.Config(admin_app(store, admin_token, public_url), host="127.0.0.1", port=admin_port,
-                             log_level="warning")
+        cfg = uvicorn.Config(admin_app(store, admin_token, public_url, kb_root=str(_cfg.root)),
+                             host="127.0.0.1", port=admin_port, log_level="warning")
         threading.Thread(target=uvicorn.Server(cfg).run, daemon=True).start()
         sys.stderr.write(f"knowledger token 管理界面 http://127.0.0.1:{admin_port}/\n")
     sys.stderr.write(f"knowledger MCP http://{host}:{port}/mcp\n")

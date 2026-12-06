@@ -133,6 +133,43 @@ def test_admin_detail_accepts_truncated_token(tmp_path):
     assert r.json()["token"] == store.list()[0].token
 
 
+def test_search_login_and_query(tmp_path):
+    """网页检索：用自己的 token 登录 → 搜到东西；错 token 不给进。"""
+    import json
+
+    from starlette.testclient import TestClient
+
+    from knowledger.remote import admin_app
+    store = _store(tmp_path)
+    t = store.create("查知识的人", READONLY_ROLE)
+
+    kb = tmp_path / "kb"
+    (kb / "build").mkdir(parents=True)
+    onto = {"rewrite": {}, "edges": [], "entities": [{
+        "id": "F-1", "name": "费控系统", "type": "BigFeature", "status": "active",
+        "owner": "Step", "block": "product", "path": "费控系统", "definition": "预算与费用",
+        "candidates": [], "evidence": {"src": "raw/x.md"}, "glossary_hits": [], "versions": ["2026-11"]}]}
+    (kb / "build" / "ontology.json").write_text(json.dumps(onto, ensure_ascii=False), encoding="utf-8")
+
+    client = TestClient(admin_app(store, "adm-secret", kb_root=str(kb)))
+
+    assert client.get("/search/").status_code == 200
+    assert client.post("/search/api/query", json={"q": "费控"}).status_code == 401
+
+    assert client.post("/search/api/login", json={"token": "wrong"}).status_code == 401
+    r = client.post("/search/api/login", json={"token": t.token})
+    assert r.status_code == 200, r.text
+
+    r = client.post("/search/api/query", json={"q": "费控"})
+    assert r.status_code == 200, r.text
+    hits = r.json()["hits"]
+    assert hits and hits[0]["name"] == "费控系统"
+
+    # 撤销 token → 立刻不能用了
+    store.revoke(t.token)
+    assert client.post("/search/api/query", json={"q": "费控"}).status_code == 401
+
+
 def test_write_tools_list_is_stable():
     assert "knowledger_approve" in WRITE_TOOLS
     assert "knowledger_recall" not in WRITE_TOOLS

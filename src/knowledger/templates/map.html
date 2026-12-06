@@ -12,8 +12,8 @@
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);
   font:15px/1.65 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;-webkit-font-smoothing:antialiased}
-.wrap{max-width:1400px;margin:0 auto;padding:1.5rem 1.6rem 3rem}
-header.top{display:flex;align-items:flex-end;justify-content:space-between;gap:1rem;flex-wrap:wrap;margin-bottom:1rem}
+.wrap{max-width:1600px;margin:0 auto;padding:1.4rem 1.5rem 3rem}
+header.top{display:flex;align-items:flex-end;justify-content:space-between;gap:1rem;flex-wrap:wrap;margin-bottom:.9rem}
 h1{font-size:22px;margin:0}
 .sub{color:var(--muted);font-size:13px;margin:.3rem 0 0}
 .tabs{display:flex;gap:.5rem;align-items:center}
@@ -22,34 +22,55 @@ button{font:inherit;font-weight:600;color:var(--ink);background:var(--accent);bo
 button.ghost{background:var(--surface);border-color:var(--line);font-weight:500}
 button.ghost.on{background:var(--accent-soft);border-color:var(--accent)}
 button.mini{font-size:12.5px;padding:.28rem .6rem;border-radius:8px}
-.crumb{display:flex;gap:.35rem;align-items:center;flex-wrap:wrap;color:var(--muted);font-size:13px;margin:.6rem 0}
+.crumb{display:flex;gap:.35rem;align-items:center;flex-wrap:wrap;color:var(--muted);font-size:13px;margin:.4rem 0 .7rem}
 .crumb a{color:#9A5F0C;cursor:pointer;text-decoration:underline;text-underline-offset:3px}
 .card{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);box-shadow:0 1px 2px rgba(35,32,28,.04)}
-.layout{display:grid;grid-template-columns:minmax(0,1fr) 330px;gap:1rem;align-items:start}
-@media (max-width:1000px){.layout{grid-template-columns:1fr}}
 .stage{position:relative;padding:.4rem;display:flex;justify-content:center}
-#sun{width:100%;height:auto;aspect-ratio:1/1;max-height:78vh;display:block}
+#sun{width:100%;height:auto;aspect-ratio:1/1;max-height:82vh;display:block}
 #sun path{cursor:pointer;transition:opacity .12s}
-#sun path:hover{opacity:.82}
-#tree{display:none;padding:.8rem 1rem;max-height:660px;overflow:auto}
+#sun path:hover{opacity:.8}
+#tree{display:none;padding:.8rem 1rem;max-height:70vh;overflow:auto}
 .tree-node{margin-left:.9rem;border-left:1px solid var(--line);padding-left:.55rem}
 .tree-row{display:flex;gap:.45rem;align-items:baseline;padding:.16rem 0;flex-wrap:wrap}
 .tree-row .tw{color:var(--muted);font-size:13px;cursor:pointer;user-select:none;width:1em;display:inline-block}
 .tree-row b{font-weight:600;cursor:pointer}
 .tree-row b:hover{color:#9A5F0C}
 .tree-row .t{color:var(--muted);font-size:12px}
-.side{padding:.9rem 1rem;position:sticky;top:1rem;max-height:660px;overflow:auto}
-.side h3{margin:0 0 .2rem;font-size:17px}
-.kv{display:grid;grid-template-columns:70px 1fr;gap:.3rem .7rem;font-size:13px;margin:.7rem 0 0;padding-top:.6rem;border-top:1px solid var(--line)}
-.kv dt{color:var(--muted)} .kv dd{margin:0;white-space:pre-wrap}
-.defbox{white-space:pre-wrap;background:#F8F5EF;border:1px solid var(--line);border-radius:10px;padding:.6rem .7rem;margin:.6rem 0 0;font-size:13px;max-height:260px;overflow:auto}
-.badge{display:inline-block;padding:.1rem .45rem;border-radius:999px;font-size:11.5px;background:var(--accent-soft);color:#8A5D12;border:1px solid #F0DCB6}
-.tip{position:fixed;pointer-events:none;background:rgba(35,32,28,.94);color:#F7F4EF;padding:.35rem .55rem;
-  border-radius:7px;font-size:12.5px;display:none;white-space:nowrap;z-index:9}
-.legend{display:flex;gap:.9rem;flex-wrap:wrap;color:var(--muted);font-size:12.5px;padding:.2rem .6rem .6rem}
+.legend{display:flex;gap:.9rem;flex-wrap:wrap;color:var(--muted);font-size:12.5px;padding:.5rem .6rem 0}
 .legend i{width:10px;height:10px;border-radius:3px;display:inline-block;margin-right:.3rem;vertical-align:-1px}
 .hint{color:var(--muted);font-size:12.5px}
 a{color:#9A5F0C;text-decoration:underline;text-underline-offset:3px}
+/* 右侧抽屉：点条目才出来，图就能占满整行 → 旭日更大 */
+#scrim{position:fixed;inset:0;background:rgba(35,32,28,.28);display:none;z-index:8}
+#drawer{position:fixed;top:0;right:0;height:100%;width:min(460px,94vw);background:var(--surface);
+  border-left:1px solid var(--line);box-shadow:-12px 0 40px rgba(35,32,28,.16);z-index:9;
+  display:none;flex-direction:column}
+#drawer.open{display:flex}
+#drawerHead{display:flex;align-items:center;justify-content:space-between;gap:1rem;
+  padding:.8rem 1rem;border-bottom:1px solid var(--line);background:#FBF8F2}
+#drawerBody{padding:1rem 1.1rem 2rem;overflow:auto;flex:1}
+.xbtn{border:none;background:transparent;font-size:19px;line-height:1;padding:.1rem .45rem;color:var(--muted);border-radius:7px}
+.xbtn:hover{background:#F1EDE5;color:var(--ink)}
+.side h3{margin:0 0 .2rem;font-size:18px}
+.kv{display:grid;grid-template-columns:72px 1fr;gap:.3rem .7rem;font-size:13px;margin:.7rem 0 0;padding-top:.6rem;border-top:1px solid var(--line)}
+.kv dt{color:var(--muted)} .kv dd{margin:0;white-space:pre-wrap}
+.defbox{white-space:pre-wrap;background:#F8F5EF;border:1px solid var(--line);border-radius:10px;padding:.6rem .7rem;margin:.6rem 0 0;font-size:13px;max-height:240px;overflow:auto}
+.rawbox{margin:.6rem 0 0;border:1px solid var(--line);border-radius:10px;background:#FBF9F5;overflow:hidden}
+.rawhead{padding:.45rem .7rem;font-size:12.5px;color:var(--muted);border-bottom:1px solid var(--line);
+  background:#F4F1EA;word-break:break-all}
+.rawcontent{padding:.55rem .7rem;max-height:340px;overflow:auto}
+.rawcontent table{border-collapse:collapse;width:100%;font-size:12.5px;margin:.45rem 0}
+.rawcontent th,.rawcontent td{border:1px solid var(--line);padding:.3rem .45rem;text-align:left;vertical-align:top}
+.rawcontent th{background:#F4F1EA;color:var(--muted);font-weight:600}
+.rawcontent pre{background:#F1EEE8;border:1px solid var(--line);border-radius:8px;padding:.5rem .6rem;overflow:auto;font-size:12px;line-height:1.5}
+.rawcontent code{background:#F1EEE8;padding:.05rem .3rem;border-radius:4px;font-size:12px}
+.rawcontent pre code{background:transparent;padding:0}
+.rawcontent h1,.rawcontent h2,.rawcontent h3,.rawcontent h4{margin:.7rem 0 .3rem;font-size:14px}
+.rawcontent p{margin:.3rem 0}
+.rawcontent ul,.rawcontent ol{margin:.3rem 0 .4rem 1.1rem;padding:0}
+.badge{display:inline-block;padding:.1rem .45rem;border-radius:999px;font-size:11.5px;background:var(--accent-soft);color:#8A5D12;border:1px solid #F0DCB6}
+.tip{position:fixed;pointer-events:none;background:rgba(35,32,28,.94);color:#F7F4EF;padding:.35rem .55rem;
+  border-radius:7px;font-size:12.5px;display:none;white-space:nowrap;z-index:10}
 </style>
 </head>
 <body>
@@ -57,7 +78,7 @@ a{color:#9A5F0C;text-decoration:underline;text-underline-offset:3px}
 <header class="top">
   <div>
     <h1>__NAME__ · 结构图</h1>
-    <p class="sub">__COUNT__ 张卡的层级结构 · 点扇区下钻，点标题看详情</p>
+    <p class="sub">__COUNT__ 张卡的层级结构 · 点扇区持续下钻，点任意条目看详情与原文</p>
   </div>
   <div class="tabs">
     <button class="ghost on" id="tabSun" type="button">旭日图</button>
@@ -69,38 +90,38 @@ a{color:#9A5F0C;text-decoration:underline;text-underline-offset:3px}
 
 <div class="crumb" id="crumb"></div>
 
-<div class="layout">
-  <div class="card stage">
-    <svg id="sun"></svg>
-    <div id="tree"></div>
-    <div class="legend" id="legend"></div>
-    <div class="legend" style="border-top:1px solid var(--line);padding-top:.5rem">
-      <span>环层：内＝类型 · 中＝系统根 · 外＝一级下级</span>
-      <span>扇区面积＝卡片数 · 点扇区下钻 · 点中心返回</span>
-    </div>
+<div class="card stage">
+  <svg id="sun"></svg>
+  <div id="tree"></div>
+  <div class="legend" id="legend"></div>
+  <div class="legend" style="border-top:1px solid var(--line);padding-top:.5rem">
+    <span>环层：由内向外＝层级递进（根 → 子 → 孙…）</span>
+    <span>扇区面积＝卡片数 · 点扇区进入其子树 · 点中心返回</span>
+    <span id="others"></span>
   </div>
-  <div class="card side" id="side"></div>
 </div>
 </div>
+
+<div id="scrim"></div>
+<aside id="drawer">
+  <div id="drawerHead"><span class="hint" style="margin:0">卡片详情</span>
+    <button class="xbtn" title="关闭" id="btnClose">×</button></div>
+  <div id="drawerBody"></div>
+</aside>
 <div class="tip" id="tip"></div>
 
 <script id="data" type="application/json">__DATA__</script>
 <script>
-window.onerror = function(msg, src, line){
-  var b = document.getElementById('errbox');
-  if(!b){ b = document.createElement('pre'); b.id='errbox';
-    b.style.cssText='position:fixed;left:1rem;bottom:1rem;right:1rem;background:#B3402A;color:#fff;padding:.6rem .8rem;border-radius:8px;z-index:99;font-size:12px;white-space:pre-wrap';
-    document.body.appendChild(b); }
-  b.textContent = '页面出错：' + msg + '（第 ' + line + ' 行）';
-};
 const DATA = JSON.parse(document.getElementById('data').textContent);
 const BY = Object.fromEntries(DATA.nodes.map(n => [n.id, n]));
 const TYPES = ['BigFeature','SubFeature','Scenario','Doc','Article','CustomerCase','Competitor'];
 const COLOR = {BigFeature:'#E8A33D',SubFeature:'#F0C98A',Scenario:'#D9B36A',Doc:'#B9C7D6',
                Article:'#C6B7E0',CustomerCase:'#9FC9B5',Competitor:'#E0A0A0'};
 const SVGNS = 'http://www.w3.org/2000/svg';
+const MAXDEPTH = 4;          // 最多画几层
+const BIG = 3;               // 总览里算「大系统」的门槛（≥3 张卡）
 let view = 'sun';
-let path = [];
+let path = [];               // 下钻路径（节点 id 链）
 let treeOpen = new Set();
 
 const kids = new Map();
@@ -110,7 +131,7 @@ DATA.edges.forEach(e => {
   kids.get(e.other).push(e.from);
   if(!parent.has(e.from)) parent.set(e.from, e.other);
 });
-const roots = DATA.nodes.filter(n => !parent.has(n.id)).map(n => n.id);
+const allRoots = DATA.nodes.filter(n => !parent.has(n.id)).map(n => n.id);
 function childrenOf(id){
   return (kids.get(id)||[]).slice().sort((a,b)=> (BY[a].name||'').localeCompare(BY[b].name||'','zh'));
 }
@@ -124,9 +145,10 @@ function size(id){
   }
   return sizeCache.get(id);
 }
-const typeGroups = TYPES.map(t => ({type:t, ids: roots.filter(id => BY[id].type===t)})).filter(g => g.ids.length);
+const bigRoots = allRoots.filter(id => size(id) >= BIG);
+const smallRoots = allRoots.filter(id => size(id) < BIG);
+const smallCount = smallRoots.reduce((a,b)=> a + size(b), 0);
 
-// ---------- DOM 小工具（一律 textContent，不拼 HTML 字符串） ----------
 function el(tag, opts, kids){
   const n = document.createElement(tag);
   if(opts) Object.keys(opts).forEach(k => {
@@ -145,10 +167,23 @@ function svgEl(tag, attrs, text){
   return n;
 }
 
-// ---------- 旭日图 ----------
-function levelRoots(){
-  if(path.length) return [BY[path[path.length-1]]];
-  return typeGroups.map(g => ({id:'type:'+g.type, type:g.type, name:g.type, ids:g.ids}));
+// ---------- 旭日：多层环，可持续下钻 ----------
+function layout(){
+  const current = path.length ? [path[path.length-1]] : bigRoots;
+  const total = current.reduce((a,id)=> a + size(id), 0) || 1;
+  const out = [];
+  (function assign(ids, a0, a1, depth){
+    let a = a0;
+    ids.forEach(id => {
+      const cnt = size(id);
+      const span = (cnt/total)*(a1-a0);
+      out.push({id, name: BY[id].name, type: BY[id].type, depth, a0:a, a1:a+span, cnt});
+      const ch = childrenOf(id);
+      if(ch.length && depth < MAXDEPTH-1) assign(ch, a, a+span, depth+1);
+      a += span;
+    });
+  })(current, -Math.PI/2, -Math.PI/2 + Math.PI*2, 0);
+  return {nodes: out, total};
 }
 function arcPath(cx,cy,r0,r1,a0,a1){
   const large = (a1-a0) > Math.PI ? 1 : 0;
@@ -167,77 +202,43 @@ function shade(hex, amt){
 function drawSun(){
   const svg = document.getElementById('sun');
   const W = svg.clientWidth || 900;
-  const H = Math.min(W, Math.round(window.innerHeight * 0.78));
+  const H = Math.min(W, Math.round(window.innerHeight * 0.82));
   svg.setAttribute('viewBox', '0 0 '+W+' '+H);
-  const cx = W/2, cy = H/2, R = Math.min(W,H)/2 - 18;
+  const cx = W/2, cy = H/2, R = Math.min(W,H)/2 - 16;
   svg.replaceChildren();
-  const rootsLvl = levelRoots();
-  const total = rootsLvl.reduce((s,r)=> s + (r.ids ? r.ids.reduce((a,b)=>a+size(b),0) : size(r.id)), 0);
-  const rType0 = R*0.34, rType1 = R*0.46, rRoot1 = R*0.62, rKid1 = R*0.78;
-  let a0 = -Math.PI/2;
-  rootsLvl.forEach(r => {
-    const cnt = r.ids ? r.ids.reduce((a,b)=>a+size(b),0) : size(r.id);
-    const span = (cnt/total) * Math.PI*2;
-    const a1 = a0 + span;
-    // 环1：类型 / 当前根
-    const p = svgEl('path', {d: arcPath(cx,cy,rType0,rType1,a0,a1), fill: COLOR[r.type]||'#ccc',
-                             'data-id': r.id, 'data-name': r.name||'', 'data-type': r.type||'', 'data-cnt': cnt});
-    bind(p, () => {
-      const id = p.getAttribute('data-id');
-      if(!id){ path = []; drawSun(); drawCrumb(); return; }
-      if(id.indexOf('type:') === 0){
-        const g = typeGroups.find(x => x.type === id.slice(5));
-        if(g && g.ids.length){ path = [g.ids[0]]; drawSun(); drawCrumb(); }
-        return;
-      }
-      path.push(id); drawSun(); drawCrumb();
+  const {nodes, total} = layout();
+  const r0 = R*0.22, rMax = R*0.96;
+  const step = (rMax - r0)/Math.max(MAXDEPTH-1, 1);
+  nodes.forEach(n => {
+    const ri = r0 + n.depth*step, ro = ri + step*0.92;
+    const base = COLOR[n.type] || '#ccc';
+    const fill = n.depth === 0 ? base : shade(base, Math.min(0.55, 0.22 + n.depth*0.16));
+    const p = svgEl('path', {d: arcPath(cx,cy,ri,ro,n.a0,n.a1), fill,
+      'data-id': n.id, 'data-name': n.name||'', 'data-type': n.type||'', 'data-cnt': n.cnt});
+    p.addEventListener('mousemove', e => showTip(e, p));
+    p.addEventListener('mouseleave', hideTip);
+    p.addEventListener('click', e => {
+      if(n.depth === 0){ path.push(n.id); drawSun(); drawCrumb(); }
+      else { openCard(n.id); }
     });
     svg.appendChild(p);
-    // 环2：根系统；环3：根的直接下级
-    if(r.ids){
-      let b0 = a0;
-      r.ids.forEach(cid => {
-        const c = size(cid), sp = (c/cnt)*span, b1 = b0 + sp;
-        const q = svgEl('path', {d: arcPath(cx,cy,rType1,rRoot1,b0,b1), fill: shade(COLOR[BY[cid].type]||'#ccc',0.25),
-                                 'data-id': cid, 'data-name': BY[cid].name||'', 'data-type': BY[cid].type||'', 'data-cnt': c});
-        bind(q, () => { path.push(cid); drawSun(); drawCrumb(); });
-        svg.appendChild(q);
-        if(sp > 0.09){
-          const mid = (b0+b1)/2, rr = (rType1+rRoot1)/2;
-          const t = svgEl('text', {x: cx+rr*Math.cos(mid), y: cy+rr*Math.sin(mid)+4,
-                                   'text-anchor':'middle', fill:'#4A443C', 'font-size':11.5});
-          t.textContent = (BY[cid].name||'').slice(0,10);
-          svg.appendChild(t);
-        }
-        const kidsHere = childrenOf(cid);
-        if(kidsHere.length){
-          let c0 = b0;
-          kidsHere.forEach(kid => {
-            const kc = size(kid), ksp = (kc/c)*sp, c1 = c0 + ksp;
-            const w = svgEl('path', {d: arcPath(cx,cy,rRoot1,rKid1,c0,c1), fill: shade(COLOR[BY[kid].type]||'#ccc',0.5),
-                                     'data-id': kid, 'data-name': BY[kid].name||'', 'data-type': BY[kid].type||'', 'data-cnt': kc});
-            bind(w, () => { path.push(cid, kid); drawSun(); drawCrumb(); });
-            svg.appendChild(w);
-            c0 = c1;
-          });
-        }
-        b0 = b1;
-      });
+    // 标签：扇区够宽才写
+    const span = n.a1 - n.a0;
+    if(span > 0.075 && n.depth <= 1){
+      const mid = (n.a0+n.a1)/2, rr = (ri+ro)/2;
+      const t = svgEl('text', {x: cx+rr*Math.cos(mid), y: cy+rr*Math.sin(mid)+4,
+                               'text-anchor':'middle', fill:'#4A443C', 'font-size': n.depth===0 ? 12 : 11.5});
+      t.textContent = (n.name||'').slice(0, n.depth===0 ? 12 : 10);
+      svg.appendChild(t);
     }
-    a0 = a1;
   });
-  const c = svgEl('circle', {cx, cy, r: rType0, fill: '#23201C', 'data-id': ''});
+  const c = svgEl('circle', {cx, cy, r: r0, fill: '#23201C'});
   c.style.cursor = 'pointer';
   c.addEventListener('click', () => { path = []; drawSun(); drawCrumb(); });
   svg.appendChild(c);
-  svg.appendChild(svgEl('text', {x: cx, y: cy-6, 'text-anchor':'middle', fill:'#F7F4EF', 'font-size':13, 'font-weight':600},
+  svg.appendChild(svgEl('text', {x: cx, y: cy-4, 'text-anchor':'middle', fill:'#F7F4EF', 'font-size':13, 'font-weight':600},
                         path.length ? '← 返回' : '全部'));
   svg.appendChild(svgEl('text', {x: cx, y: cy+16, 'text-anchor':'middle', fill:'#C9C0B4', 'font-size':12}, total + ' 张'));
-}
-function bind(node, onClick){
-  node.addEventListener('mousemove', e => showTip(e, node));
-  node.addEventListener('mouseleave', hideTip);
-  node.addEventListener('click', onClick);
 }
 function showTip(e, p){
   const tip = document.getElementById('tip');
@@ -250,22 +251,21 @@ function hideTip(){ document.getElementById('tip').style.display = 'none'; }
 function drawCrumb(){
   const c = document.getElementById('crumb');
   c.replaceChildren();
-  const all = el('a', {text:'全库', onclick: () => { path = []; drawSun(); drawCrumb(); }});
-  c.appendChild(all);
+  c.appendChild(el('a', {text:'全库', onclick: () => { path = []; drawSun(); drawCrumb(); }}));
   path.forEach((id, i) => {
     c.appendChild(el('span', {text:' › '}));
     c.appendChild(el('a', {text: BY[id].name, onclick: () => { path = path.slice(0, i+1); drawSun(); drawCrumb(); }}));
   });
 }
 
-// ---------- 树视图 ----------
+// ---------- 树 ----------
 function treeNode(id){
   const n = BY[id];
   const ch = childrenOf(id);
   const open = treeOpen.has(id);
   const row = el('div', {cls:'tree-row'});
   row.appendChild(el('span', {cls:'tw', text: ch.length ? (open ? '▾' : '▸') : '·', onclick: () => toggle(id)}));
-  row.appendChild(el('b', {text: n.name, onclick: () => showCard(id)}));
+  row.appendChild(el('b', {text: n.name, onclick: () => openCard(id)}));
   row.appendChild(el('span', {cls:'t', text: (n.type||'') + ' · ' + n.id + ' · ' + (n.owner||'')}));
   const node = el('div', {cls:'tree-node'});
   node.appendChild(row);
@@ -282,68 +282,81 @@ function toggle(id){
 }
 function drawTree(){
   const box = document.getElementById('tree');
-  if(!treeOpen.size) roots.forEach(r => treeOpen.add(r));
+  if(!treeOpen.size) allRoots.forEach(r => treeOpen.add(r));
   box.replaceChildren();
-  roots.forEach(r => box.appendChild(treeNode(r)));
+  allRoots.forEach(r => box.appendChild(treeNode(r)));
 }
-function showCard(id){
-  const n = BY[id];
-  const p = parent.get(id) ? BY[parent.get(id)] : null;
-  const side = document.getElementById('side');
-  side.replaceChildren();
-  side.appendChild(el('h3', {text: n.name}));
-  const meta = el('div', {cls:'hint'});
-  meta.appendChild(el('span', {cls:'badge', text: n.type||''}));
-  meta.appendChild(el('span', {text: ' ' + n.id + ' · owner ' + (n.owner||'') + ' · ' + (n.block||'')}));
-  side.appendChild(meta);
-  if(n.def) side.appendChild(el('div', {cls:'defbox', text: n.def}));
-  else side.appendChild(el('p', {cls:'hint', text:'这张卡没有定义。'}));
-  const dl = el('dl', {cls:'kv'});
-  function kv(k, v){
-    dl.appendChild(el('dt', {text:k}));
-    dl.appendChild(el('dd', {}, [v]));
-  }
-  kv('来源', el('span', {text: n.src || '—'}));
-  if(p){
-    const a = el('a', {text: p.name, onclick: () => showCard(p.id)});
-    a.addEventListener('click', e => e.preventDefault());
-    kv('上级', a);
-  } else kv('上级', el('span', {text:'—'}));
-  const kidsBox = el('span');
-  const ch = childrenOf(id);
-  if(ch.length){
-    ch.forEach((c, i) => {
+
+// ---------- 详情抽屉（与检索页一致：定义 + 原文 + 原文全文） ----------
+function openDrawer(){
+  document.getElementById('drawer').classList.add('open');
+  document.getElementById('scrim').style.display = 'block';
+}
+function closeDrawer(){
+  document.getElementById('drawer').classList.remove('open');
+  document.getElementById('scrim').style.display = 'none';
+}
+function putHtml(target, html){
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  target.replaceChildren(...doc.body.childNodes);
+}
+async function openCard(id){
+  const body = document.getElementById('drawerBody');
+  body.replaceChildren(el('p', {cls:'hint', text:'读取中…'}));
+  openDrawer();
+  try{
+    const r = await fetch('/search/api/card?id=' + encodeURIComponent(id), {credentials:'same-origin'});
+    if(!r.ok) throw new Error('HTTP ' + r.status);
+    const d = await r.json();
+    const c = d.card;
+    body.replaceChildren();
+    body.appendChild(el('h3', {text: c.name}));
+    const meta = el('div', {cls:'hint'});
+    meta.appendChild(el('span', {cls:'badge', text: c.type||''}));
+    meta.appendChild(el('span', {text: ' ' + c.id + ' · owner ' + (c.owner||'') + ' · ' + (c.block||'')}));
+    body.appendChild(meta);
+    if(c.definition) body.appendChild(el('div', {cls:'defbox', text: c.definition}));
+    const dl = el('dl', {cls:'kv'});
+    function kv(k, v){ dl.appendChild(el('dt', {text:k})); dl.appendChild(el('dd', {}, [v])); }
+    const srcTxt = el('span', {text: (c.sources||[]).map(x => x.doc||'').join('、') || '—'});
+    kv('来源', srcTxt);
+    if(d.parent){
+      const a = el('a', {text: d.parent.name, onclick: () => openCard(d.parent.id)});
+      a.addEventListener('click', e => e.preventDefault());
+      kv('上级', a);
+    } else kv('上级', el('span', {text:'—'}));
+    const kidsBox = el('span');
+    (d.children||[]).forEach((x, i) => {
       if(i) kidsBox.appendChild(el('span', {text:'、'}));
-      const a = el('a', {text: BY[c].name, onclick: () => showCard(c.id)});
+      const a = el('a', {text: x.name, onclick: () => openCard(x.id)});
       a.addEventListener('click', e => e.preventDefault());
       kidsBox.appendChild(a);
     });
-  } else kidsBox.textContent = '无';
-  kv('下级', kidsBox);
-  side.appendChild(dl);
-}
-
-function showOverview(){
-  const side = document.getElementById('side');
-  side.replaceChildren();
-  side.appendChild(el('h3', {text:'概览'}));
-  side.appendChild(el('p', {cls:'hint', text:'点左边任意条目看这张卡的详情。'}));
-  const dl = el('dl', {cls:'kv'});
-  dl.appendChild(el('dt', {text:'卡片'}));
-  dl.appendChild(el('dd', {}, [el('span', {text: DATA.nodes.length + ' 张'})]));
-  dl.appendChild(el('dt', {text:'根系统'}));
-  dl.appendChild(el('dd', {}, [el('span', {text: roots.length + ' 个'})]));
-  side.appendChild(dl);
-  side.appendChild(el('h3', {text:'最大的系统根', cls:'mt'}));
-  const top = roots.slice().sort((a,b)=> size(b)-size(a)).slice(0,10);
-  const box = el('div');
-  top.forEach(id => {
-    const row = el('div', {cls:'tree-row'});
-    row.appendChild(el('b', {text: BY[id].name, onclick: () => showCard(id)}));
-    row.appendChild(el('span', {cls:'t', text: size(id) + ' 张'}));
-    box.appendChild(row);
-  });
-  side.appendChild(box);
+    if(!(d.children||[]).length) kidsBox.textContent = '无';
+    kv('下级', kidsBox);
+    body.appendChild(dl);
+    if(c.raw_preview){
+      const raw = el('div', {cls:'rawbox'});
+      raw.appendChild(el('div', {cls:'rawhead', text: '原文（源文件：' + (c.src||'') + '）'}));
+      const content = el('div', {cls:'rawcontent'});
+      putHtml(content, c.raw_preview);
+      raw.appendChild(content);
+      const btn = el('button', {cls:'ghost mini', text:'展开全文'});
+      btn.addEventListener('click', async () => {
+        try{
+          const rr = await fetch('/search/api/raw?path=' + encodeURIComponent(c.src||''), {credentials:'same-origin'});
+          if(!rr.ok) throw new Error('HTTP ' + rr.status);
+          const dd = await rr.json();
+          putHtml(content, dd.html || '');
+          btn.remove();
+        }catch(e){ content.textContent = '读不了原文：' + e.message; }
+      });
+      raw.appendChild(btn);
+      body.appendChild(raw);
+    }
+  }catch(e){
+    body.replaceChildren(el('p', {cls:'hint', text:'读不了：' + e.message}));
+  }
 }
 
 // ---------- 视图切换 ----------
@@ -360,7 +373,10 @@ function switchView(v){
 document.getElementById('tabSun').addEventListener('click', () => switchView('sun'));
 document.getElementById('tabTree').addEventListener('click', () => switchView('tree'));
 document.getElementById('btnExpand').addEventListener('click', () => { DATA.nodes.forEach(n => treeOpen.add(n.id)); drawTree(); });
-document.getElementById('btnCollapse').addEventListener('click', () => { treeOpen = new Set(); roots.forEach(r => treeOpen.add(r)); drawTree(); });
+document.getElementById('btnCollapse').addEventListener('click', () => { treeOpen = new Set(); allRoots.forEach(r => treeOpen.add(r)); drawTree(); });
+document.getElementById('btnClose').addEventListener('click', closeDrawer);
+document.getElementById('scrim').addEventListener('click', closeDrawer);
+document.addEventListener('keydown', e => { if(e.key === 'Escape') closeDrawer(); });
 (function(){
   const legend = document.getElementById('legend');
   legend.replaceChildren();
@@ -372,10 +388,11 @@ document.getElementById('btnCollapse').addEventListener('click', () => { treeOpe
     s.appendChild(el('span', {text: t}));
     legend.appendChild(s);
   });
+  const o = document.getElementById('others');
+  o.textContent = smallCount ? ('另有 ' + smallCount + ' 张零散卡在 ' + smallRoots.length + ' 个小根下（树形视图可见）') : '';
 })();
 drawCrumb();
 drawSun();
-showOverview();
 window.addEventListener('resize', () => { if(view === 'sun') drawSun(); });
 </script>
 </body>

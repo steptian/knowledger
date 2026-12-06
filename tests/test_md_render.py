@@ -1,4 +1,5 @@
 """极简 Markdown 渲染的自检（表格/代码块/转义）。"""
+
 from __future__ import annotations
 
 import sys
@@ -30,5 +31,5 @@ def test_inline_marks_and_lists():
 
 
 def test_links_only_allow_safe_schemes():
-    assert "<a href=\"https://x.test\"" in render("[链接](https://x.test)")
+    assert '<a href="https://x.test"' in render("[链接](https://x.test)")
     assert "<a " not in render("[链接](javascript:alert(1))")

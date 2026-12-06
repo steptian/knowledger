@@ -100,14 +100,36 @@ def test_admin_page_js_has_no_syntax_error(tmp_path):
 
     if not shutil.which("node"):
         import pytest
+
         pytest.skip("没装 node，跳过 JS 语法检查")
     from knowledger.remote import ADMIN_HTML
+
     m = re.search(r"<script>(.*?)</script>", ADMIN_HTML, re.S)
     assert m, "页面里没有 <script>"
     js = tmp_path / "admin.js"
     js.write_text(m.group(1), encoding="utf-8")
     r = subprocess.run(["node", "--check", str(js)], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
+
+
+def test_admin_detail_accepts_truncated_token(tmp_path):
+    """管理页列表只给截断值（ORupIDnq…npD0），点「复制」传回来的就是它——服务端要能认出来。"""
+    from urllib.parse import quote
+
+    from starlette.testclient import TestClient
+
+    from knowledger.remote import admin_app
+    store = _store(tmp_path)
+    store.create("某人", READONLY_ROLE)
+    client = TestClient(admin_app(store, "adm-secret"))
+    client.post("/admin/api/login", json={"token": "adm-secret"})
+
+    shown = client.get("/admin/api/tokens").json()["tokens"][0]["token"]
+    assert "…" in shown, f"列表应该给截断值，实际 {shown!r}"
+
+    r = client.get(f"/admin/api/tokens/{quote(shown)}")
+    assert r.status_code == 200, r.text
+    assert r.json()["token"] == store.list()[0].token
 
 
 def test_write_tools_list_is_stable():

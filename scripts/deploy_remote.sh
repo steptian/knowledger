@@ -9,17 +9,17 @@ KEY="${KB_SSH_KEY:-$HOME/.ssh/_zuochuan.pem}"
 KB="${KB:-/Users/steptian/Documents/企业数字化/正也/会议/统一知识库落地清单/kbase-s2p}"
 TOOL="$(cd "$(dirname "$0")/.." && pwd)"
 SSH="ssh -i $KEY"
-RSYNC="rsync -e ssh -i $KEY"
+RSYNC=(rsync -e "ssh -i $KEY")
 
 echo "▸ 工具仓 → /data/knowledger/tool"
-$RSYNC -a --delete --exclude .git --exclude __pycache__ --exclude .pytest_cache --exclude .pi \
+"${RSYNC[@]}" -a --delete --exclude .git --exclude __pycache__ --exclude .pytest_cache --exclude .pi \
   --exclude TASKS.json --exclude TASKS.md --exclude '*.egg-info' --exclude .DS_Store \
   --exclude .mypy_cache --exclude .ruff_cache --exclude design-demos --exclude build \
   --exclude 'docs/HANDOVER.md' --exclude 'docs/align-pipeline-design.md' \
   "$TOOL/" "$HOST:/data/knowledger/tool/"
 
 echo "▸ 知识库实例 → /data/knowledger/kb"
-$RSYNC -a --exclude .git --exclude build --exclude tool --exclude __pycache__ \
+"${RSYNC[@]}" -a --exclude .git --exclude build --exclude tool --exclude __pycache__ \
   "$KB/" "$HOST:/data/knowledger/kb/"
 
 echo "▸ 服务器端：装包 + 重编译 + 重启"

@@ -191,7 +191,14 @@ def favicon_data_uri() -> str:
 
 ADMIN_HTML = """<!doctype html><html lang="zh"><head><meta charset="utf-8">
 <title>knowledger token 管理</title>
-<link rel="icon" type="image/svg+xml" href="{FAVICON}"><style>
+<link rel="icon" type="image/svg+xml" href="{FAVICON}">
+<script>
+// 独立的小脚本：万一主脚本没加载成功（缓存旧版/语法错），按钮也能给个明确提示，而不是“点了没反应”
+function klFallback(name){
+  alert('页面版本过旧或脚本加载失败（'+name+'）。\\n请按 Cmd+Shift+R 强刷，或打开：'
+        + location.pathname + '?v=' + Date.now());
+}
+</script><style>
 body{font:14px/1.6 -apple-system,sans-serif;margin:2rem auto;max-width:920px;color:#222}
 h1{font-size:18px}h2{font-size:15px}
 table{border-collapse:collapse;width:100%;margin:1rem 0}
@@ -213,18 +220,18 @@ pre{padding:.7rem;overflow:auto;white-space:pre-wrap}
   <h2>登录</h2>
   <p class="err" id="loginerr"></p>
   <input id="pwd" placeholder="admin token" size="34" type="password" onkeydown="if(event.key==='Enter')login()">
-  <button onclick="login()">进入</button>
+  <button onclick="typeof login==='function'?login():klFallback('进入')">进入</button>
   <button onclick="document.getElementById('pwd').type=(document.getElementById('pwd').type==='password'?'text':'password')">显示/隐藏</button>
   <p class="tip">admin token 在服务器 <code>/data/knowledger/admin_token</code>；本机副本 <code>~/.pi/agent/knowledger-admin.token</code></p>
 </div>
 
 <div id="panel" class="hide">
-  <p>已登录 · <button onclick="logout()">退出</button></p>
+  <p>已登录 · <button onclick="typeof logout==='function'?logout():klFallback('退出')">退出</button></p>
   <p class="err" id="err"></p>
   <h2>签发新 token</h2>
   <p><input id="name" placeholder="名字（如 张三）" size="20">
   <select id="role"><option value="readonly">只读</option><option value="full">全权</option></select>
-  <button onclick="create()">签发</button></p>
+  <button onclick="typeof create==='function'?create():klFallback('签发')">签发</button></p>
   <p id="newtok" class="ok"></p>
   <h2>现有 token</h2>
   <table><tr><th>名字</th><th>角色</th><th>令牌</th><th>签发时间</th><th>操作</th></tr>
@@ -415,11 +422,22 @@ def admin_app(store: TokenStore, admin_token: str, public_url: str = "", secure_
         return JSONResponse({"token": t.token, "name": t.name, "role": t.role, "created": t.created,
                              "config": _client_config(public_url, t.token) if public_url else ""})
 
+    def _resolve(raw: str):
+        """把列表里那个截断值（ORupIDnq…npD0）解析成真 token。
+
+        管理页为了不泄露全串，列表只给截断值；点「复制」时传回来的就是截断值。
+        """
+        if not raw:
+            return None
+        prefix = raw.split("…")[0].strip()
+        hits = [t for t in store.list() if t.token == prefix or t.token.startswith(prefix)]
+        return hits[0] if len(hits) == 1 else None
+
     async def api_detail(request):
         """完整 token + 可直接粘贴的 MCP 安装文本（仅 admin）。"""
         if not _guard(request):
             return JSONResponse({"error": "unauthorized"}, status_code=401)
-        tok = store.find(request.path_params["token"])
+        tok = _resolve(request.path_params["token"])
         if tok is None:
             return JSONResponse({"error": "没找到这个 token"}, status_code=404)
         return JSONResponse({"token": tok.token, "name": tok.name, "role": tok.role,
@@ -428,9 +446,11 @@ def admin_app(store: TokenStore, admin_token: str, public_url: str = "", secure_
     async def api_revoke(request):
         if not _guard(request):
             return JSONResponse({"error": "unauthorized"}, status_code=401)
-        tok = request.path_params["token"]
-        ok = store.revoke(tok)
-        return JSONResponse({"revoked": ok})
+        tok = _resolve(request.path_params["token"])
+        if tok is None:
+            return JSONResponse({"error": "没找到这个 token"}, status_code=404)
+        store.revoke(tok.token)
+        return JSONResponse({"revoked": True})
 
     return Starlette(routes=[
         Route("/admin", endpoint=index),

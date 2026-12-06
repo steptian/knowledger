@@ -338,7 +338,7 @@ class _Bearer:
 
 
 def serve(root: str | None = None, http: bool = False, host: str = "127.0.0.1",
-          port: int = 8848, token: str | None = None) -> int:
+          port: int = 8848, token: str | None = None, allowed_hosts: list[str] | None = None) -> int:
     """Entry point for `knowledger serve`. Resolves config lazily so the server starts fast.
 
     http=True → streamable-http（远程调用）：端点 /mcp；给了 token 就要求 Bearer 头。
@@ -353,6 +353,14 @@ def serve(root: str | None = None, http: bool = False, host: str = "127.0.0.1",
         mcp.run(transport="stdio")
         return 0
     import uvicorn
+    if allowed_hosts:
+        # 反代后 Host 是域名；MCP SDK 的 DNS-rebinding 保护默认只放本机 → 421 Misdirected Request
+        from mcp.server.transport_security import TransportSecuritySettings
+        mcp.settings.transport_security = TransportSecuritySettings(
+            enable_dns_rebinding_protection=True,
+            allowed_hosts=list(allowed_hosts) + ["127.0.0.1", "localhost"],
+            allowed_origins=[f"https://{h}" for h in allowed_hosts],
+        )
     app = mcp.streamable_http_app()
     if token:
         app = _Bearer(app, token)

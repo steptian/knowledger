@@ -85,7 +85,8 @@ def _serve(a) -> int:
         if not token:
             print(f"✗ 环境变量 {a.token_env} 为空——先 export {a.token_env}=<token>", file=sys.stderr)
             return 2
-    return serve(root=a.root, http=a.http, host=a.host, port=a.port, token=token)
+    return serve(root=a.root, http=a.http, host=a.host, port=a.port, token=token,
+                 allowed_hosts=[h for h in (a.allowed_hosts or "").split(",") if h])
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -164,6 +165,8 @@ def main(argv: list[str] | None = None) -> int:
     ap_.add_argument("--root", help="知识库目录（默认：从当前目录往上找 knowledger.yaml）")
     ap_.add_argument("--token-env", default="KNOWLEDGER_TOKEN",
                       help="从哪个环境变量读 Bearer token（默认 KNOWLEDGER_TOKEN）；http 模式绑非本机必须带")
+    ap_.add_argument("--allowed-hosts", default="",
+                      help="http 模式允许的 Host 白名单（逗号分隔）；反代后必须带上公网域名，否则 SDK 报 421")
     ap_.set_defaults(fn=_serve)
     itb = sp.add_parser("import-table", help="核心表 xlsx → 核心卡（每行一卡，id=F-<功能ID>，层级 → contains 边；合并写）")
     itb.add_argument("xlsx")

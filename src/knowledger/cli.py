@@ -80,13 +80,46 @@ def _serve(a) -> int:
         print("✗ 需要 MCP SDK：pip install 'knowledger[mcp]'", file=sys.stderr)
         return 2
     token = None
-    if a.http and a.token_env:
+    if a.http and not a.tokens_file and a.token_env:
         token = os.environ.get(a.token_env)
         if not token:
             print(f"✗ 环境变量 {a.token_env} 为空——先 export {a.token_env}=<token>", file=sys.stderr)
             return 2
     return serve(root=a.root, http=a.http, host=a.host, port=a.port, token=token,
-                 allowed_hosts=[h for h in (a.allowed_hosts or "").split(",") if h])
+                 allowed_hosts=[h for h in (a.allowed_hosts or "").split(",") if h],
+                 tokens_file=a.tokens_file or None,
+                 admin_port=a.admin_port or None,
+                 admin_token=os.environ.get(a.admin_token_env) if a.admin_port else None)
+
+
+def _token_cmd(a) -> int:
+    from .remote import TokenStore
+    store = TokenStore(a.file)
+    if a.action == "list":
+        if not store.list():
+            print("（还没有 token）")
+        for t in store.list():
+            print(f"{t.public()['token']}  {t.role:8}  {t.name}  {t.created}")
+        return 0
+    if a.action == "create":
+        if not a.name:
+            print("✗ 要 --name（持有人名字）")
+            return 1
+        t = store.create(a.name, a.role)
+        print(f"✓ 已签发：{t.name}（{'全权' if t.role == 'full' else '只读'}）\n  Bearer {t.token}\n  （只显示这一次，丢了就撤销重发）")
+        return 0
+    # revoke：支持唯一前缀（也能直接粘 `token list` 里那个带 … 的显示值）
+    clean = a.token.split("…")[0].strip()
+    hits = [t for t in store.list() if t.token == clean or t.token.startswith(clean)]
+    if not hits:
+        print(f"✗ 没找到匹配 {clean!r} 的 token")
+        return 1
+    if len(hits) > 1:
+        print("✗ 前缀匹配到多个 token，请给更长的前缀")
+        return 1
+    store.revoke(hits[0].token)
+    print(f"✓ 已撤销 {hits[0].name}（{hits[0].role}）")
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -167,6 +200,12 @@ def main(argv: list[str] | None = None) -> int:
                       help="从哪个环境变量读 Bearer token（默认 KNOWLEDGER_TOKEN）；http 模式绑非本机必须带")
     ap_.add_argument("--allowed-hosts", default="",
                       help="http 模式允许的 Host 白名单（逗号分隔）；反代后必须带上公网域名，否则 SDK 报 421")
+    ap_.add_argument("--tokens-file", default="",
+                      help="多 token 文件（名字/角色/令牌）：readonly 令牌禁写工具；给了它就忽略 --token-env")
+    ap_.add_argument("--admin-port", type=int, default=0,
+                      help="起一个只绑 127.0.0.1 的 token 管理界面（需 --tokens-file + admin token）")
+    ap_.add_argument("--admin-token-env", default="KNOWLEDGER_ADMIN_TOKEN",
+                      help="从哪个环境变量读管理界面 admin token（默认 KNOWLEDGER_ADMIN_TOKEN）")
     ap_.set_defaults(fn=_serve)
     itb = sp.add_parser("import-table", help="核心表 xlsx → 核心卡（每行一卡，id=F-<功能ID>，层级 → contains 边；合并写）")
     itb.add_argument("xlsx")
@@ -188,6 +227,16 @@ def main(argv: list[str] | None = None) -> int:
                      align.run(load_cfg()))
     sp.add_parser("unplaced", help="S3'：待归位清单（外围卡没有任何 ok 边指向核心卡）→ ontology/unplaced.md").set_defaults(
         fn=lambda a: align.unplaced(load_cfg()))
+
+    tk = sp.add_parser("token", help="远程 token 管理：create（签发）/ list（列出）/ revoke（撤销）")
+    tk.add_argument("action", choices=["list", "create", "revoke"])
+    tk.add_argument("--file", default=os.environ.get(
+        "KNOWLEDGER_TOKENS_FILE", str(Path.home() / ".knowledger" / "tokens.json")),
+        help="token 文件路径（默认 ~/.knowledger/tokens.json，或环境变量 KNOWLEDGER_TOKENS_FILE）")
+    tk.add_argument("--name", default="", help="持有人名字（create）")
+    tk.add_argument("--role", default="readonly", choices=["readonly", "full"], help="角色（create）")
+    tk.add_argument("token", nargs="?", default="", help="要撤销的 token（全串或唯一前缀）")
+    tk.set_defaults(fn=_token_cmd)
 
     ap_ = sp.add_parser("approve", help="人审一条边（关 6）；--all 批量背书本块全部待审边")
     for k in ("card", "rel", "other", "verdict"):

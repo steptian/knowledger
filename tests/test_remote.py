@@ -1,0 +1,73 @@
+"""远程 token 管理与角色门禁的最小自检（无框架，pytest 兼容）。"""
+from __future__ import annotations
+
+import asyncio
+import json
+
+from knowledger.remote import READONLY_ROLE, RoleGate, TokenStore, WRITE_TOOLS
+
+
+def _status(gate: RoleGate, token: str | None, body: dict) -> int:
+    """跑一次 ASGI 调用，返回 HTTP 状态码。"""
+    seen: dict = {}
+
+    async def app(scope, receive, send):
+        seen["body"] = await receive()
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b"{}"})
+
+    gate.app = app
+
+    async def receive():
+        return {"type": "http.request", "body": json.dumps(body).encode(), "more_body": False}
+
+    async def send(message):
+        if message["type"] == "http.response.start":
+            seen["status"] = message["status"]
+
+    headers = [(b"authorization", f"Bearer {token}".encode())] if token else []
+    scope = {"type": "http", "method": "POST", "headers": headers, "path": "/mcp"}
+    asyncio.run(gate(scope, receive, send))
+    return seen.get("status", 0)
+
+
+def _store(tmp_path) -> TokenStore:
+    return TokenStore(tmp_path / "tokens.json")
+
+
+def test_create_list_revoke(tmp_path):
+    store = _store(tmp_path)
+    t = store.create("张三", READONLY_ROLE)
+    found = store.find(t.token)
+    assert found is not None and found.name == "张三" and found.role == READONLY_ROLE
+    assert len(store.list()) == 1
+    # 落盘重载还在
+    assert TokenStore(tmp_path / "tokens.json").find(t.token) is not None
+    assert store.revoke(t.token) is True
+    assert store.find(t.token) is None
+
+
+def test_role_gate_blocks_write_for_readonly(tmp_path):
+    store = _store(tmp_path)
+    gate = RoleGate(app=None, store=store)
+    ro = store.create("只读的人", READONLY_ROLE)
+    full = store.create("有权限的人", "full")
+
+    assert _status(gate, ro.token, {"method": "tools/call",
+                                     "params": {"name": "knowledger_approve"}}) == 403
+    assert _status(gate, ro.token, {"method": "tools/call",
+                                     "params": {"name": "knowledger_recall"}}) == 200
+    assert _status(gate, full.token, {"method": "tools/call",
+                                       "params": {"name": "knowledger_approve"}}) == 200
+
+
+def test_role_gate_rejects_unknown_token(tmp_path):
+    store = _store(tmp_path)
+    store.create("有人", READONLY_ROLE)
+    gate = RoleGate(app=None, store=store)
+    assert _status(gate, "not-a-real-token", {"method": "tools/list"}) == 401
+
+
+def test_write_tools_list_is_stable():
+    assert "knowledger_approve" in WRITE_TOOLS
+    assert "knowledger_recall" not in WRITE_TOOLS

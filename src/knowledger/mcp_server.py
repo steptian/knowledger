@@ -338,10 +338,14 @@ class _Bearer:
 
 
 def serve(root: str | None = None, http: bool = False, host: str = "127.0.0.1",
-          port: int = 8848, token: str | None = None, allowed_hosts: list[str] | None = None) -> int:
+          port: int = 8848, token: str | None = None, allowed_hosts: list[str] | None = None,
+          tokens_file: str | None = None, admin_port: int | None = None,
+          admin_token: str | None = None) -> int:
     """Entry point for `knowledger serve`. Resolves config lazily so the server starts fast.
 
-    http=True → streamable-http（远程调用）：端点 /mcp；给了 token 就要求 Bearer 头。
+    http=True → streamable-http（远程调用）：端点 /mcp
+    tokens_file → 多 token（角色门禁，readonly 禁写工具）；否则退化为单个 Bearer token。
+    admin_port → 额外起一个只绑 127.0.0.1 的 token 管理界面（走 SSH 隧道访问）。
     """
     global _cfg
     try:
@@ -358,15 +362,32 @@ def serve(root: str | None = None, http: bool = False, host: str = "127.0.0.1",
         from mcp.server.transport_security import TransportSecuritySettings
         mcp.settings.transport_security = TransportSecuritySettings(
             enable_dns_rebinding_protection=True,
-            allowed_hosts=list(allowed_hosts) + ["127.0.0.1", "localhost"],
+            # SDK 只做精确匹配（带端口的 Host 要用 “host:*” 形式）
+            allowed_hosts=list(allowed_hosts) + ["127.0.0.1:*", "localhost:*"],
             allowed_origins=[f"https://{h}" for h in allowed_hosts],
         )
     app = mcp.streamable_http_app()
-    if token:
+    store = None
+    if tokens_file:
+        from .remote import RoleGate, TokenStore
+        store = TokenStore(tokens_file)
+        app = RoleGate(app, store)
+    elif token:
         app = _Bearer(app, token)
     elif host not in ("127.0.0.1", "localhost", "::1"):
-        sys.stderr.write("✗ 绑非本机地址必须带 token（--token-env 指定环境变量名），否则等于裸奔\n")
+        sys.stderr.write("✗ 绑非本机地址必须带 token（--token-env 或 --tokens-file），否则等于裸奔\n")
         return 2
+    if admin_port:
+        if not (store and admin_token):
+            sys.stderr.write("✗ 管理界面需要 --tokens-file 与 admin token（--admin-token-env）\n")
+            return 2
+        import threading
+
+        from .remote import admin_app
+        cfg = uvicorn.Config(admin_app(store, admin_token), host="127.0.0.1", port=admin_port,
+                             log_level="warning")
+        threading.Thread(target=uvicorn.Server(cfg).run, daemon=True).start()
+        sys.stderr.write(f"knowledger token 管理界面 http://127.0.0.1:{admin_port}/\n")
     sys.stderr.write(f"knowledger MCP http://{host}:{port}/mcp\n")
     uvicorn.run(app, host=host, port=port, log_level="info")
     return 0

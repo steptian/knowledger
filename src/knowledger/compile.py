@@ -270,6 +270,19 @@ def _drop_snapshot(cfg: Config) -> None:
     shutil.rmtree(cfg.build / "snapshot", ignore_errors=True)
 
 
+def _drop_banner_snapshot(cfg: Config) -> None:
+    """门禁不过 → 横幅 ④ 同步为「未编译」：graph.json 里 baking 的快照数字随旧快照一起作废。"""
+    p = cfg.build / "graph.json"
+    g = json.loads(p.read_text(encoding="utf-8"))
+    st = g.get("stations")
+    if st:
+        st["stations"][3]["big"] = "未编译"
+        st["stations"][3]["sub"] = f"待认领 {len(g['unclaimed'])}" if g["unclaimed"] else "—"
+        if st.get("you") != 2:
+            st["you"] = 3
+        p.write_text(json.dumps(g, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
 def _snap_card_lines(e: dict, depth: int, ok_edges: dict[str, list[dict]], by_name: dict[str, str]) -> list[str]:
     """一张卡的快照行：嵌套列表项 + 定义 + ok 边。contains 父边不重写——树本身就是它。
     边箭头按「我在哪端」翻转：声明卡上 out 是 →，另一端上同一个 out 边是 ←。"""
@@ -381,7 +394,65 @@ def write_snapshot(cfg: Config, onto: dict) -> Path:
     return out
 
 
-def write_graph(cfg: Config, onto: dict) -> Path:
+# ---------- 五工位横幅（S6 · UI）：数字在这里算好，graph_html 渲染成静态 HTML（零 JS 零 fetch） ----------
+def _stations(cfg: Config, n_unclaimed: int, onto: dict, building: bool = False) -> dict:
+    """五工位数据全部读现成产物 / 调现成函数，不新造口径：
+    ① manifest（cards 写的 raw_manifest.json）+ doc_files 计数；② 候选=manifest 汇总、待审边=review._edges 无 verdict；
+    ③ 待归位=align.unplaced_rows（纯读——build 不得改写入库的 unplaced.md，复审），已对齐=外围总数−待归位；
+    ④ 快照数：building=True（本轮 build）从 onto 现算（extract 已剔 deprecated，不再另扣）；
+      building=False（单跑 write_graph）读 build/SNAPSHOT.md 头部那行，读不到（没 build 过）=「未编译」；
+      stale 简化为待认领>0；⑤ 硬编码文案，无检测。
+    「你在这」= 第一个未完成工位：有待归位→③；否则 ④ 没编译或 stale→④；全清不标（①② 的欠账已在各自格子里显示）。"""
+    from . import align
+    from .ingest import doc_files
+    from .review import _edges
+
+    manifest: dict = {}
+    mp = cfg.ontology / "raw_manifest.json"
+    if mp.exists():
+        try:
+            manifest = json.loads(mp.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, OSError):
+            manifest = {}
+    scan = str(manifest.get("generated_at", "")).replace("T", " ")[:16]
+    raw = len(doc_files(cfg)) if manifest else None      # 没跑过 cards → 「—」不崩
+    cands = manifest.get("candidates") if manifest else None
+    edges = _edges(cfg)
+    pend = sum(1 for e in edges if e["review"].get("verdict") not in ("ok", "wrong"))
+    arels = set(align.ALIGN_REL.values())                # covers / about / applies_to
+    apend = sum(1 for e in edges if e["rel"] in arels and e["review"].get("verdict") not in ("ok", "wrong"))
+    unplaced = len(align.unplaced_rows(cfg))   # 纯读：build 不得改写入库的 ontology/unplaced.md（复审）
+    periph = sum(1 for _, f, _b in iter_cards(cfg, include_staging=False)
+                 if f.get("type") in align.ALIGN_REL and f.get("id")
+                 and f.get("status") not in ("deprecated", "已废弃"))   # 与 unplaced 的分母同一条滤子
+    snap = ""
+    if building:
+        n_draft = sum(1 for e in onto["entities"] if e["status"] == "draft")
+        n_snap = len(onto["entities"]) - n_draft   # extract 已剔 deprecated（meta 里），别再扣一次（复审：横幅会比快照头部少报）
+        snap = f"快照 {n_snap} 张"
+    else:
+        sp = cfg.build / "SNAPSHOT.md"
+        if sp.exists():
+            m = re.search(r"快照 (\d+) 张", sp.read_text(encoding="utf-8", errors="ignore")[:2000])
+            snap = f"快照 {m.group(1)} 张" if m else ""
+    return {
+        "you": 2 if unplaced else (3 if (not snap or n_unclaimed) else None),
+        "stations": [
+            {"name": "① 汇集", "big": "raw —" if raw is None else f"raw {raw} 份",
+             "sub": f"上次 scan {scan or '—'}", "who": "人 scan · 机器 cards"},
+            {"name": "② 切片+提议", "big": "候选 —" if cands is None else f"候选 {cands} 条",
+             "sub": f"待审边 {pend}", "who": "机器切 · 人审候选"},
+            {"name": "③ 对齐", "big": f"已对齐 {periph - unplaced} · 待归位 {unplaced}",
+             "sub": f"待审对齐 {apend}", "who": "人 approve"},
+            {"name": "④ 编译", "big": snap or "未编译",
+             "sub": ("build ✓" if snap else "—") + (f" · 待认领 {n_unclaimed}" if n_unclaimed else ""),
+             "who": "机器 build"},
+            {"name": "⑤ 开放", "big": "MCP 本地 ✓", "sub": "远程 ✗", "who": "机器 serve"},
+        ],
+    }
+
+
+def write_graph(cfg: Config, onto: dict, building: bool = False) -> Path:
     """nodes + edges for graph.html / Mermaid. Deprecated excluded."""
     # 自包含：定义 + 候选条目 + 源文片段都带上，html / Agent 读这一个文件就够
     def _def(src):
@@ -421,7 +492,8 @@ def write_graph(cfg: Config, onto: dict) -> Path:
                               "needs_ocr": "需 OCR" in body})
     out = cfg.build / "graph.json"
     out.write_text(json.dumps({"name": cfg.name, "nodes": nodes, "edges": edges, "unclaimed": unclaimed,
-                               "relations": cfg.relations}, ensure_ascii=False, indent=1), encoding="utf-8")
+                               "relations": cfg.relations, "stations": _stations(cfg, len(unclaimed), onto, building)},
+                              ensure_ascii=False, indent=1), encoding="utf-8")
     return out
 
 
@@ -444,12 +516,12 @@ def build(cfg: Config) -> int:
     cfg.build.mkdir(exist_ok=True)
     (cfg.build / "ontology.json").write_text(json.dumps(onto, ensure_ascii=False, indent=1), encoding="utf-8")
     (cfg.build / "rewrite.json").write_text(json.dumps(onto["rewrite"], ensure_ascii=False, indent=1), encoding="utf-8")
-    write_graph(cfg, onto)
+    write_graph(cfg, onto, building=True)
     (cfg.build / "graph.mmd").write_text(mermaid(cfg, onto), encoding="utf-8")
-    from .graph_html import write_html
-    write_html(cfg)
     from .review_html import write_review_html
     write_review_html(cfg)   # graph.html 有「候选审核 →」链接，build 时一并生成免 404
+    # graph.html 的五工位横幅 ④ 读 build/SNAPSHOT.md 头部，所以渲染必须等快照状态尘埃落定：
+    # 过关 → 快照刚写，④ 出本轮数字；不过关 → 旧快照已删，④ 显示「未编译」（不能拿上一关的快照当现状）
     # 关 1/3/6 与 `knowledger check` 读同一张表。产物照常写出（图要能看待审项），不过关就非零退出
     probs = check(onto, cfg) + [
         f"{p.relative_to(cfg.root)}: {e}"
@@ -461,6 +533,9 @@ def build(cfg: Config) -> int:
     if probs:
         # 先判门禁再写快照（v2 §4 S4'）：不过关不写新快照，旧快照也删——agent 不能拿上一关的快照当现状
         _drop_snapshot(cfg)
+        _drop_banner_snapshot(cfg)   # 横幅 ④ 同步成「未编译」，别让页面报着一个刚被删的快照
+        from .graph_html import write_html
+        write_html(cfg)
         print(f"build：{m['cards']} 张卡 → {m['edges']} 条边 → {m['rewrite_terms']} 个 rewrite 词；{len(probs)} 个问题 → 快照未写，旧快照已删")
         print("  产物已写出但未过关（清单见上）：处理后 `knowledger check` → `knowledger build`")
         return 1
@@ -468,6 +543,8 @@ def build(cfg: Config) -> int:
     n_draft = sum(1 for e in onto["entities"] if e["status"] == "draft")
     print(f"build：{m['cards']} 张卡 → {m['edges']} 条边 → {m['rewrite_terms']} 个 rewrite 词；{len(probs)} 个问题")
     print(f"快照 {len(onto['entities']) - n_draft} 张（排除 draft {n_draft} / deprecated {m['deprecated']}）→ {snap.relative_to(cfg.root)}（索引，分片在 build/snapshot/）")
+    from .graph_html import write_html
+    write_html(cfg)
     return 0
 
 

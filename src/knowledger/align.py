@@ -447,9 +447,9 @@ def _unplaced_note(props: list[dict], wrong: list[str]) -> tuple[str, str]:
     return "无提议", "等核心扩（本轮先归待归位）"
 
 
-def unplaced(cfg: Config) -> int:
-    """待归位清单：外围类型卡里没有任何 ok 边指向 core: true 类型卡的（active/draft 都算，deprecated 不算）。
-    纯派生不加字段；清单写 ontology/unplaced.md（重跑覆盖）。无提议卡的人工出口 = align --apply --to（method: manual）。"""
+def unplaced_rows(cfg: Config) -> list[tuple[dict, str, str, bool]]:
+    """待归位行的纯读计算（不打印、不写文件）——build/_stations 只需要行数，
+    不能让一次 build 把入库的 ontology/unplaced.md 刷成新时间戳（复审：MCP build 也会触发）。"""
     idx = CoreIndex(cfg)
     props = _load_proposals(cfg).get("proposals", {})
     rows: list[tuple[dict, str, str, bool]] = []
@@ -465,6 +465,13 @@ def unplaced(cfg: Config) -> int:
         summary, advice = _unplaced_note(props.get(cid) or [], wrong)
         is_new = any(pr.get("new") for pr in (props.get(cid) or []))
         rows.append((f, cid, f"{summary} ｜ 建议：{advice}", is_new))
+    return rows
+
+
+def unplaced(cfg: Config) -> int:
+    """待归位清单：外围类型卡里没有任何 ok 边指向 core: true 类型卡的（active/draft 都算，deprecated 不算）。
+    纯派生不加字段；清单写 ontology/unplaced.md（重跑覆盖）。无提议卡的人工出口 = align --apply --to（method: manual）。"""
+    rows = unplaced_rows(cfg)
     for f, cid, note, is_new in rows:
         print(f"◆ {cid} 「{f.get('name')}」 [{f.get('type')}] ｜ {note}{' ｜ ★ 新提议' if is_new else ''}")
     n_new = sum(1 for *_x, i in rows if i)

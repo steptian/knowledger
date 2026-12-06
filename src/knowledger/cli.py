@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from pathlib import Path
 
@@ -72,13 +73,19 @@ def _recall(a) -> int:
     return C.recall_cmd(load_cfg(), a.query or "", a.card_id)
 
 
-def _serve(_) -> int:
+def _serve(a) -> int:
     try:
         from .mcp_server import serve
     except ImportError:
         print("✗ 需要 MCP SDK：pip install 'knowledger[mcp]'", file=sys.stderr)
         return 2
-    return serve()
+    token = None
+    if a.http and a.token_env:
+        token = os.environ.get(a.token_env)
+        if not token:
+            print(f"✗ 环境变量 {a.token_env} 为空——先 export {a.token_env}=<token>", file=sys.stderr)
+            return 2
+    return serve(root=a.root, http=a.http, host=a.host, port=a.port, token=token)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -150,7 +157,14 @@ def main(argv: list[str] | None = None) -> int:
     o_ = sp.add_parser("open", help="浏览器打开 build/ 下的页面：graph（默认，待办总览）或 review（候选审核，键盘流）")
     o_.add_argument("what", nargs="?", choices=["graph", "review"], default="graph")
     o_.set_defaults(fn=lambda x: review.open_html(load_cfg(), x.what))
-    sp.add_parser("serve", help="以 MCP server 启动（stdio）。需 pip install knowledger[mcp]").set_defaults(fn=_serve)
+    ap_ = sp.add_parser("serve", help="以 MCP server 启动（stdio）。需 pip install knowledger[mcp]")
+    ap_.add_argument("--http", action="store_true", help="远程模式：streamable-http（端点 /mcp），默认 stdio")
+    ap_.add_argument("--host", default="127.0.0.1", help="http 模式监听地址（默认 127.0.0.1）")
+    ap_.add_argument("--port", type=int, default=8848, help="http 模式端口（默认 8848）")
+    ap_.add_argument("--root", help="知识库目录（默认：从当前目录往上找 knowledger.yaml）")
+    ap_.add_argument("--token-env", default="KNOWLEDGER_TOKEN",
+                      help="从哪个环境变量读 Bearer token（默认 KNOWLEDGER_TOKEN）；http 模式绑非本机必须带")
+    ap_.set_defaults(fn=_serve)
     itb = sp.add_parser("import-table", help="核心表 xlsx → 核心卡（每行一卡，id=F-<功能ID>，层级 → contains 边；合并写）")
     itb.add_argument("xlsx")
     itb.add_argument("--block", default="product", help="目标块（默认 product）")

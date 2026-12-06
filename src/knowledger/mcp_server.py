@@ -8,6 +8,7 @@ must pass `by` (the human's name it is acting for). Gate 6 and gate 3 still appl
 
 Run from any directory inside a kb (walks up like the CLI):
     knowledger serve                       # stdio; add to a client's mcpServers config
+    knowledger serve --http --port 8848    # remote: streamable-http at /mcp (S5)
 """
 from __future__ import annotations
 
@@ -314,12 +315,50 @@ def knowledger_build() -> str:
                snapshot=str(cfg().build / "SNAPSHOT.md") if passed else None)
 
 
-def serve() -> int:
-    """Entry point for `knowledger serve`. Resolves config lazily so the server starts fast."""
+class _Bearer:
+    """ASGI wrapper: 除 /mcp 外一律要求 Authorization: Bearer <token>。
+
+    ponytail: 自写 20 行而不是上 OAuth（token_verifier 要 issuer/audience 一整套）——
+    单租户自用场景够用；要多租户/OAuth 再换 SDK 的 auth 设置。
+    """
+
+    def __init__(self, app, token: str):
+        self.app, self.token = app, token
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http":
+            hdrs = {k.lower(): v for k, v in (scope.get("headers") or [])}
+            got = hdrs.get(b"authorization", b"").decode()
+            if got != f"Bearer {self.token}":
+                await send({"type": "http.response.start", "status": 401,
+                            "headers": [(b"content-type", b"text/plain; charset=utf-8")]})
+                await send({"type": "http.response.body", "body": b"unauthorized"})
+                return
+        await self.app(scope, receive, send)
+
+
+def serve(root: str | None = None, http: bool = False, host: str = "127.0.0.1",
+          port: int = 8848, token: str | None = None) -> int:
+    """Entry point for `knowledger serve`. Resolves config lazily so the server starts fast.
+
+    http=True → streamable-http（远程调用）：端点 /mcp；给了 token 就要求 Bearer 头。
+    """
+    global _cfg
     try:
-        load_cfg()
+        _cfg = load_cfg(Path(root).resolve() if root else None)
     except ConfigError as e:
         sys.stderr.write(f"✗ {e}\n")
         return 2
-    mcp.run(transport="stdio")
+    if not http:
+        mcp.run(transport="stdio")
+        return 0
+    import uvicorn
+    app = mcp.streamable_http_app()
+    if token:
+        app = _Bearer(app, token)
+    elif host not in ("127.0.0.1", "localhost", "::1"):
+        sys.stderr.write("✗ 绑非本机地址必须带 token（--token-env 指定环境变量名），否则等于裸奔\n")
+        return 2
+    sys.stderr.write(f"knowledger MCP http://{host}:{port}/mcp\n")
+    uvicorn.run(app, host=host, port=port, log_level="info")
     return 0

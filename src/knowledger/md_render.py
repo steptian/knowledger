@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import html
 import re
+from html.parser import HTMLParser
 
 _FENCE = re.compile(r"^\s*```")
 _HEADING = re.compile(r"^(#{1,6})\s+(.*)$")
@@ -50,8 +51,12 @@ def _split_row(line: str) -> list[str]:
     return [c.strip() for c in line.strip().strip("|").split("|")]
 
 
+_COMMENT = re.compile(r"<!--.*?-->", re.S)
+
+
 def render(text: str) -> str:
     """Markdown → HTML 片段（已转义，安全）。"""
+    text = _COMMENT.sub("", text)      # 去掉 HTML 注释（旁车头部的生成说明等）
     esc = html.escape(text)
     lines = esc.split("\n")
     out: list[str] = []
@@ -135,3 +140,88 @@ def render(text: str) -> str:
         out.append("<pre><code>" + "\n".join(code_buf) + "</code></pre>")
     close_list()
     return "\n".join(out)
+
+
+# ---------- HTML（Word 另存为 .doc/.xls 常常其实是 HTML）→ Markdown ----------
+class _HtmlToMd(HTMLParser):
+    """极简 HTML → Markdown：表格转 Markdown 表，其余按块取文本。"""
+
+    def __init__(self):
+        self.parts: list[str] = []
+        self.row: list[str] | None = None
+        self.cell: list[str] | None = None
+        self.in_table = False
+        self.in_cell = False
+        self.skip_depth = 0
+        super().__init__()
+
+    def handle_starttag(self, tag, attrs):
+        if tag in ("style", "script", "head"):
+            self.skip_depth += 1
+            return
+        if self.skip_depth:
+            return
+        if tag == "table":
+            self.in_table = True
+            self.parts.append("\n\n")
+        elif tag == "tr":
+            self.row = []
+        elif tag in ("td", "th"):
+            self.in_cell = True
+            self.cell = []
+        elif tag in ("p", "div", "br", "li", "tr"):
+            self.parts.append("\n")
+        elif tag == "li":
+            self.parts.append("- ")
+
+    def handle_endtag(self, tag):
+        if tag in ("style", "script", "head"):
+            self.skip_depth = max(0, self.skip_depth - 1)
+            return
+        if self.skip_depth:
+            return
+        if tag in ("td", "th") and self.in_cell:
+            txt = " ".join("".join(self.cell).split())
+            self.row.append(txt)
+            self.in_cell = False
+        elif tag == "tr" and self.row is not None:
+            cells = self.row
+            self.row = None
+            if self.in_table and cells:
+                self.parts.append("| " + " | ".join(cells) + " |")
+                if len(self.parts) > 1 and not self.parts[-2].endswith("|"):
+                    self.parts.append("|" + "---|" * len(cells))
+        elif tag == "table":
+            self.in_table = False
+            self.parts.append("\n\n")
+
+    def handle_data(self, data):
+        if self.skip_depth:
+            return
+        if self.in_cell and self.cell is not None:
+            self.cell.append(data)
+        elif not self.in_table:
+            self.parts.append(data)
+
+    def result(self) -> str:
+        txt = "".join(self.parts)
+        lines = [" ".join(l.split()) if not l.startswith("|") else l for l in txt.split("\n")]
+        out = []
+        for l in lines:
+            if not l.strip():
+                if out and out[-1] != "":
+                    out.append("")
+                continue
+            out.append(l)
+        return "\n".join(out).strip()
+
+
+def html_to_md(html: str) -> str:
+    p = _HtmlToMd()
+    p.feed(html)
+    return p.result()
+
+
+def looks_like_html(text: str) -> bool:
+    head = text.lstrip("﻿ \t\r\n")[:200].lower()
+    return head.startswith(("<!doctype html", "<html", "<?xml")) or ("<html" in head and "<body" in head)

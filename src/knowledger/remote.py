@@ -915,9 +915,6 @@ def search_app(store: TokenStore, admin_token: str, kb_root, public_url: str = "
             if cand.exists():
                 side = cand
         target = side or p
-        if target.suffix.lower() in BINARY_EXT:
-            return "", f"「{target.name}」是二进制格式，没有正文可展示" \
-                       + ("（已找到旁车 .md，但也没正文）" if side else "（需先 OCR/转 Markdown）")
         try:
             data = target.read_bytes()
         except OSError as e:
@@ -927,6 +924,12 @@ def search_app(store: TokenStore, admin_token: str, kb_root, public_url: str = "
         txt = data.decode("utf-8", errors="replace")
         if txt and txt.count("\ufffd") > len(txt) * 0.05:
             return "", f"「{target.name}」不是文本（编码或格式问题），没有正文可展示"
+        # Word/Excel「另存为」的 .doc/.xls 常常其实是 HTML → 转 Markdown 再给人看
+        from .md_render import html_to_md, looks_like_html
+        if looks_like_html(txt):
+            txt = html_to_md(txt)
+        elif target.suffix.lower() in BINARY_EXT:
+            return "", f"「{target.name}」是二进制格式，没有正文可展示（需先 OCR/转 Markdown）"
         return txt, ""
 
     def _raw_preview(rel: str, limit: int = 1200) -> str:

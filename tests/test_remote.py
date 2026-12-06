@@ -194,14 +194,19 @@ def test_search_accepts_admin_token(tmp_path):
     from starlette.testclient import TestClient
 
     from knowledger.remote import admin_app
+
     store = _store(tmp_path)
     kb = tmp_path / "kb"
     (kb / "build").mkdir(parents=True)
     (kb / "build" / "ontology.json").write_text(
-        '{"rewrite":{},"edges":[],"entities":[]}', encoding="utf-8")
+        '{"rewrite":{},"edges":[],"entities":[]}', encoding="utf-8"
+    )
     client = TestClient(admin_app(store, "adm-secret", kb_root=str(kb)))
 
-    assert client.post("/search/api/login", json={"token": "adm-secret"}).status_code == 200
+    assert (
+        client.post("/search/api/login", json={"token": "adm-secret"}).status_code
+        == 200
+    )
     assert client.post("/search/api/query", json={"q": "x"}).status_code == 200
     assert client.get("/search/api/me").json()["name"] == "管理员"
 

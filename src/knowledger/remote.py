@@ -628,6 +628,7 @@ SEARCH_HTML = """<!doctype html><html lang="zh"><head><meta charset="utf-8">
   <div class="row" style="margin-bottom:.9rem">
     <button class="ghost mini" id="tabSearch" onclick="switchTab('search')">检索</button>
     <button class="ghost mini" id="tabBrowse" onclick="switchTab('browse')">浏览全库</button>
+    <button class="ghost mini" onclick="openMap()">结构图</button>
     <span class="grow"></span>
     <span class="chip" style="padding:.2rem .6rem">只读 · <b id="whoTop"></b></span>
     <button class="ghost mini" onclick="logout()">退出</button>
@@ -720,6 +721,10 @@ async function go(){
   }catch(e){
     $('box').innerHTML = '<div class="card err">'+esc(e.message)+'</div>';
   }
+}
+function openMap(){
+  const w = window.open('/map/', '_blank');
+  if(!w) location.href = '/map/';
 }
 function switchTab(t){
   $('viewSearch').classList.toggle('hide', t!=='search');
@@ -884,12 +889,12 @@ def search_app(store: TokenStore, admin_token: str, kb_root, public_url: str = "
             return JSONResponse({"error": "token 不对或已被撤销"}, status_code=401)
         resp = JSONResponse({"ok": True, "name": name, "role": role})
         resp.set_cookie(KB_COOKIE, _issue_kb_session(admin_token, used),
-                        max_age=SESSION_TTL, httponly=True, samesite="strict", path="/search")
+                        max_age=SESSION_TTL, httponly=True, samesite="strict", path="/")
         return resp
 
     async def api_logout(request):
         resp = JSONResponse({"ok": True})
-        resp.delete_cookie(KB_COOKIE, path="/search")
+        resp.delete_cookie(KB_COOKIE, path="/")
         return resp
 
     async def api_me(request):
@@ -927,6 +932,17 @@ def search_app(store: TokenStore, admin_token: str, kb_root, public_url: str = "
         roots.sort(key=lambda x: (order.get(ents[x].get("type") or "", 9),
                                   ents[x].get("name") or ""))
         return {"roots": [node(r) for r in roots], "total": len(ents)}
+
+    async def map_page(request):
+        """结构图（旭日 + 树）：登录后看，产物是 build/map.html（build 时生成）。"""
+        if not _token_of(request):
+            return JSONResponse({"error": "未登录或 token 已被撤销"}, status_code=401)
+        p = root / "build" / "map.html"
+        if not p.exists():
+            return HTMLResponse("<p style='font:15px/1.6 -apple-system,sans-serif;padding:2rem'>"
+                                "结构图还没生成：服务器上跑一次 <code>knowledger build</code>。</p>",
+                                status_code=503)
+        return HTMLResponse(p.read_text(encoding="utf-8"))
 
     async def api_tree(request):
         if not _token_of(request):
@@ -992,5 +1008,7 @@ def search_app(store: TokenStore, admin_token: str, kb_root, public_url: str = "
         Route("/search/api/me", endpoint=api_me),
         Route("/search/api/query", endpoint=api_query, methods=["POST"]),
         Route("/search/api/tree", endpoint=api_tree),
+        Route("/map", endpoint=map_page),
+        Route("/map/", endpoint=map_page),
         Route("/search/api/card", endpoint=api_card),
     ])

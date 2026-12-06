@@ -1,0 +1,382 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>__NAME__ · 结构图</title>
+<style>
+:root{
+  --bg:#FAF8F4; --surface:#FFF; --ink:#23201C; --muted:#7A726A; --line:#E7E0D4;
+  --accent:#E8A33D; --accent-soft:#FBEED8; --radius:12px;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);
+  font:15px/1.65 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;-webkit-font-smoothing:antialiased}
+.wrap{max-width:1400px;margin:0 auto;padding:1.5rem 1.6rem 3rem}
+header.top{display:flex;align-items:flex-end;justify-content:space-between;gap:1rem;flex-wrap:wrap;margin-bottom:1rem}
+h1{font-size:22px;margin:0}
+.sub{color:var(--muted);font-size:13px;margin:.3rem 0 0}
+.tabs{display:flex;gap:.5rem;align-items:center}
+button{font:inherit;font-weight:600;color:var(--ink);background:var(--accent);border:1px solid transparent;
+  border-radius:10px;padding:.45rem .9rem;cursor:pointer}
+button.ghost{background:var(--surface);border-color:var(--line);font-weight:500}
+button.ghost.on{background:var(--accent-soft);border-color:var(--accent)}
+button.mini{font-size:12.5px;padding:.28rem .6rem;border-radius:8px}
+.crumb{display:flex;gap:.35rem;align-items:center;flex-wrap:wrap;color:var(--muted);font-size:13px;margin:.6rem 0}
+.crumb a{color:#9A5F0C;cursor:pointer;text-decoration:underline;text-underline-offset:3px}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);box-shadow:0 1px 2px rgba(35,32,28,.04)}
+.layout{display:grid;grid-template-columns:minmax(0,1fr) 330px;gap:1rem;align-items:start}
+@media (max-width:1000px){.layout{grid-template-columns:1fr}}
+.stage{position:relative;padding:.4rem;display:flex;justify-content:center}
+#sun{width:100%;height:auto;aspect-ratio:1/1;max-height:78vh;display:block}
+#sun path{cursor:pointer;transition:opacity .12s}
+#sun path:hover{opacity:.82}
+#tree{display:none;padding:.8rem 1rem;max-height:660px;overflow:auto}
+.tree-node{margin-left:.9rem;border-left:1px solid var(--line);padding-left:.55rem}
+.tree-row{display:flex;gap:.45rem;align-items:baseline;padding:.16rem 0;flex-wrap:wrap}
+.tree-row .tw{color:var(--muted);font-size:13px;cursor:pointer;user-select:none;width:1em;display:inline-block}
+.tree-row b{font-weight:600;cursor:pointer}
+.tree-row b:hover{color:#9A5F0C}
+.tree-row .t{color:var(--muted);font-size:12px}
+.side{padding:.9rem 1rem;position:sticky;top:1rem;max-height:660px;overflow:auto}
+.side h3{margin:0 0 .2rem;font-size:17px}
+.kv{display:grid;grid-template-columns:70px 1fr;gap:.3rem .7rem;font-size:13px;margin:.7rem 0 0;padding-top:.6rem;border-top:1px solid var(--line)}
+.kv dt{color:var(--muted)} .kv dd{margin:0;white-space:pre-wrap}
+.defbox{white-space:pre-wrap;background:#F8F5EF;border:1px solid var(--line);border-radius:10px;padding:.6rem .7rem;margin:.6rem 0 0;font-size:13px;max-height:260px;overflow:auto}
+.badge{display:inline-block;padding:.1rem .45rem;border-radius:999px;font-size:11.5px;background:var(--accent-soft);color:#8A5D12;border:1px solid #F0DCB6}
+.tip{position:fixed;pointer-events:none;background:rgba(35,32,28,.94);color:#F7F4EF;padding:.35rem .55rem;
+  border-radius:7px;font-size:12.5px;display:none;white-space:nowrap;z-index:9}
+.legend{display:flex;gap:.9rem;flex-wrap:wrap;color:var(--muted);font-size:12.5px;padding:.2rem .6rem .6rem}
+.legend i{width:10px;height:10px;border-radius:3px;display:inline-block;margin-right:.3rem;vertical-align:-1px}
+.hint{color:var(--muted);font-size:12.5px}
+a{color:#9A5F0C;text-decoration:underline;text-underline-offset:3px}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header class="top">
+  <div>
+    <h1>__NAME__ · 结构图</h1>
+    <p class="sub">__COUNT__ 张卡的层级结构 · 点扇区下钻，点标题看详情</p>
+  </div>
+  <div class="tabs">
+    <button class="ghost on" id="tabSun" type="button">旭日图</button>
+    <button class="ghost" id="tabTree" type="button">树形</button>
+    <button class="ghost mini" id="btnExpand" type="button">展开全部</button>
+    <button class="ghost mini" id="btnCollapse" type="button">收起</button>
+  </div>
+</header>
+
+<div class="crumb" id="crumb"></div>
+
+<div class="layout">
+  <div class="card stage">
+    <svg id="sun"></svg>
+    <div id="tree"></div>
+    <div class="legend" id="legend"></div>
+    <div class="legend" style="border-top:1px solid var(--line);padding-top:.5rem">
+      <span>环层：内＝类型 · 中＝系统根 · 外＝一级下级</span>
+      <span>扇区面积＝卡片数 · 点扇区下钻 · 点中心返回</span>
+    </div>
+  </div>
+  <div class="card side" id="side"></div>
+</div>
+</div>
+<div class="tip" id="tip"></div>
+
+<script id="data" type="application/json">__DATA__</script>
+<script>
+window.onerror = function(msg, src, line){
+  var b = document.getElementById('errbox');
+  if(!b){ b = document.createElement('pre'); b.id='errbox';
+    b.style.cssText='position:fixed;left:1rem;bottom:1rem;right:1rem;background:#B3402A;color:#fff;padding:.6rem .8rem;border-radius:8px;z-index:99;font-size:12px;white-space:pre-wrap';
+    document.body.appendChild(b); }
+  b.textContent = '页面出错：' + msg + '（第 ' + line + ' 行）';
+};
+const DATA = JSON.parse(document.getElementById('data').textContent);
+const BY = Object.fromEntries(DATA.nodes.map(n => [n.id, n]));
+const TYPES = ['BigFeature','SubFeature','Scenario','Doc','Article','CustomerCase','Competitor'];
+const COLOR = {BigFeature:'#E8A33D',SubFeature:'#F0C98A',Scenario:'#D9B36A',Doc:'#B9C7D6',
+               Article:'#C6B7E0',CustomerCase:'#9FC9B5',Competitor:'#E0A0A0'};
+const SVGNS = 'http://www.w3.org/2000/svg';
+let view = 'sun';
+let path = [];
+let treeOpen = new Set();
+
+const kids = new Map();
+const parent = new Map();
+DATA.edges.forEach(e => {
+  if(!kids.has(e.other)) kids.set(e.other, []);
+  kids.get(e.other).push(e.from);
+  if(!parent.has(e.from)) parent.set(e.from, e.other);
+});
+const roots = DATA.nodes.filter(n => !parent.has(n.id)).map(n => n.id);
+function childrenOf(id){
+  return (kids.get(id)||[]).slice().sort((a,b)=> (BY[a].name||'').localeCompare(BY[b].name||'','zh'));
+}
+const sizeCache = new Map();
+function size(id){
+  if(!sizeCache.has(id)){
+    let n = 0;
+    const walk = x => { n++; childrenOf(x).forEach(walk); };
+    walk(id);
+    sizeCache.set(id, n);
+  }
+  return sizeCache.get(id);
+}
+const typeGroups = TYPES.map(t => ({type:t, ids: roots.filter(id => BY[id].type===t)})).filter(g => g.ids.length);
+
+// ---------- DOM 小工具（一律 textContent，不拼 HTML 字符串） ----------
+function el(tag, opts, kids){
+  const n = document.createElement(tag);
+  if(opts) Object.keys(opts).forEach(k => {
+    if(k === 'text') n.textContent = opts[k];
+    else if(k === 'cls') n.className = opts[k];
+    else if(k === 'onclick') n.addEventListener('click', opts[k]);
+    else n.setAttribute(k, opts[k]);
+  });
+  (kids||[]).forEach(c => n.appendChild(c));
+  return n;
+}
+function svgEl(tag, attrs, text){
+  const n = document.createElementNS(SVGNS, tag);
+  Object.keys(attrs||{}).forEach(k => n.setAttribute(k, attrs[k]));
+  if(text !== undefined) n.textContent = text;
+  return n;
+}
+
+// ---------- 旭日图 ----------
+function levelRoots(){
+  if(path.length) return [BY[path[path.length-1]]];
+  return typeGroups.map(g => ({id:'type:'+g.type, type:g.type, name:g.type, ids:g.ids}));
+}
+function arcPath(cx,cy,r0,r1,a0,a1){
+  const large = (a1-a0) > Math.PI ? 1 : 0;
+  const x0=cx+r1*Math.cos(a0), y0=cy+r1*Math.sin(a0);
+  const x1=cx+r1*Math.cos(a1), y1=cy+r1*Math.sin(a1);
+  const x2=cx+r0*Math.cos(a1), y2=cy+r0*Math.sin(a1);
+  const x3=cx+r0*Math.cos(a0), y3=cy+r0*Math.sin(a0);
+  return 'M'+x0+','+y0+' A'+r1+','+r1+' 0 '+large+' 1 '+x1+','+y1+' L'+x2+','+y2+' A'+r0+','+r0+' 0 '+large+' 0 '+x3+','+y3+' Z';
+}
+function shade(hex, amt){
+  const n = parseInt(hex.slice(1),16);
+  let r=(n>>16)&255, g=(n>>8)&255, b=n&255;
+  r=Math.round(r+(255-r)*amt); g=Math.round(g+(255-g)*amt); b=Math.round(b+(255-b)*amt);
+  return 'rgb('+r+','+g+','+b+')';
+}
+function drawSun(){
+  const svg = document.getElementById('sun');
+  const W = svg.clientWidth || 900;
+  const H = Math.min(W, Math.round(window.innerHeight * 0.78));
+  svg.setAttribute('viewBox', '0 0 '+W+' '+H);
+  const cx = W/2, cy = H/2, R = Math.min(W,H)/2 - 18;
+  svg.replaceChildren();
+  const rootsLvl = levelRoots();
+  const total = rootsLvl.reduce((s,r)=> s + (r.ids ? r.ids.reduce((a,b)=>a+size(b),0) : size(r.id)), 0);
+  const rType0 = R*0.34, rType1 = R*0.46, rRoot1 = R*0.62, rKid1 = R*0.78;
+  let a0 = -Math.PI/2;
+  rootsLvl.forEach(r => {
+    const cnt = r.ids ? r.ids.reduce((a,b)=>a+size(b),0) : size(r.id);
+    const span = (cnt/total) * Math.PI*2;
+    const a1 = a0 + span;
+    // 环1：类型 / 当前根
+    const p = svgEl('path', {d: arcPath(cx,cy,rType0,rType1,a0,a1), fill: COLOR[r.type]||'#ccc',
+                             'data-id': r.id, 'data-name': r.name||'', 'data-type': r.type||'', 'data-cnt': cnt});
+    bind(p, () => {
+      const id = p.getAttribute('data-id');
+      if(!id){ path = []; drawSun(); drawCrumb(); return; }
+      if(id.indexOf('type:') === 0){
+        const g = typeGroups.find(x => x.type === id.slice(5));
+        if(g && g.ids.length){ path = [g.ids[0]]; drawSun(); drawCrumb(); }
+        return;
+      }
+      path.push(id); drawSun(); drawCrumb();
+    });
+    svg.appendChild(p);
+    // 环2：根系统；环3：根的直接下级
+    if(r.ids){
+      let b0 = a0;
+      r.ids.forEach(cid => {
+        const c = size(cid), sp = (c/cnt)*span, b1 = b0 + sp;
+        const q = svgEl('path', {d: arcPath(cx,cy,rType1,rRoot1,b0,b1), fill: shade(COLOR[BY[cid].type]||'#ccc',0.25),
+                                 'data-id': cid, 'data-name': BY[cid].name||'', 'data-type': BY[cid].type||'', 'data-cnt': c});
+        bind(q, () => { path.push(cid); drawSun(); drawCrumb(); });
+        svg.appendChild(q);
+        if(sp > 0.09){
+          const mid = (b0+b1)/2, rr = (rType1+rRoot1)/2;
+          const t = svgEl('text', {x: cx+rr*Math.cos(mid), y: cy+rr*Math.sin(mid)+4,
+                                   'text-anchor':'middle', fill:'#4A443C', 'font-size':11.5});
+          t.textContent = (BY[cid].name||'').slice(0,10);
+          svg.appendChild(t);
+        }
+        const kidsHere = childrenOf(cid);
+        if(kidsHere.length){
+          let c0 = b0;
+          kidsHere.forEach(kid => {
+            const kc = size(kid), ksp = (kc/c)*sp, c1 = c0 + ksp;
+            const w = svgEl('path', {d: arcPath(cx,cy,rRoot1,rKid1,c0,c1), fill: shade(COLOR[BY[kid].type]||'#ccc',0.5),
+                                     'data-id': kid, 'data-name': BY[kid].name||'', 'data-type': BY[kid].type||'', 'data-cnt': kc});
+            bind(w, () => { path.push(cid, kid); drawSun(); drawCrumb(); });
+            svg.appendChild(w);
+            c0 = c1;
+          });
+        }
+        b0 = b1;
+      });
+    }
+    a0 = a1;
+  });
+  const c = svgEl('circle', {cx, cy, r: rType0, fill: '#23201C', 'data-id': ''});
+  c.style.cursor = 'pointer';
+  c.addEventListener('click', () => { path = []; drawSun(); drawCrumb(); });
+  svg.appendChild(c);
+  svg.appendChild(svgEl('text', {x: cx, y: cy-6, 'text-anchor':'middle', fill:'#F7F4EF', 'font-size':13, 'font-weight':600},
+                        path.length ? '← 返回' : '全部'));
+  svg.appendChild(svgEl('text', {x: cx, y: cy+16, 'text-anchor':'middle', fill:'#C9C0B4', 'font-size':12}, total + ' 张'));
+}
+function bind(node, onClick){
+  node.addEventListener('mousemove', e => showTip(e, node));
+  node.addEventListener('mouseleave', hideTip);
+  node.addEventListener('click', onClick);
+}
+function showTip(e, p){
+  const tip = document.getElementById('tip');
+  tip.textContent = p.getAttribute('data-name') + ' · ' + p.getAttribute('data-type') + ' · ' + p.getAttribute('data-cnt') + ' 张';
+  tip.style.display = 'block';
+  tip.style.left = (e.clientX + 14) + 'px';
+  tip.style.top = (e.clientY - 36) + 'px';
+}
+function hideTip(){ document.getElementById('tip').style.display = 'none'; }
+function drawCrumb(){
+  const c = document.getElementById('crumb');
+  c.replaceChildren();
+  const all = el('a', {text:'全库', onclick: () => { path = []; drawSun(); drawCrumb(); }});
+  c.appendChild(all);
+  path.forEach((id, i) => {
+    c.appendChild(el('span', {text:' › '}));
+    c.appendChild(el('a', {text: BY[id].name, onclick: () => { path = path.slice(0, i+1); drawSun(); drawCrumb(); }}));
+  });
+}
+
+// ---------- 树视图 ----------
+function treeNode(id){
+  const n = BY[id];
+  const ch = childrenOf(id);
+  const open = treeOpen.has(id);
+  const row = el('div', {cls:'tree-row'});
+  row.appendChild(el('span', {cls:'tw', text: ch.length ? (open ? '▾' : '▸') : '·', onclick: () => toggle(id)}));
+  row.appendChild(el('b', {text: n.name, onclick: () => showCard(id)}));
+  row.appendChild(el('span', {cls:'t', text: (n.type||'') + ' · ' + n.id + ' · ' + (n.owner||'')}));
+  const node = el('div', {cls:'tree-node'});
+  node.appendChild(row);
+  if(open && ch.length){
+    const box = el('div');
+    ch.forEach(c => box.appendChild(treeNode(c)));
+    node.appendChild(box);
+  }
+  return node;
+}
+function toggle(id){
+  if(treeOpen.has(id)) treeOpen.delete(id); else treeOpen.add(id);
+  drawTree();
+}
+function drawTree(){
+  const box = document.getElementById('tree');
+  if(!treeOpen.size) roots.forEach(r => treeOpen.add(r));
+  box.replaceChildren();
+  roots.forEach(r => box.appendChild(treeNode(r)));
+}
+function showCard(id){
+  const n = BY[id];
+  const p = parent.get(id) ? BY[parent.get(id)] : null;
+  const side = document.getElementById('side');
+  side.replaceChildren();
+  side.appendChild(el('h3', {text: n.name}));
+  const meta = el('div', {cls:'hint'});
+  meta.appendChild(el('span', {cls:'badge', text: n.type||''}));
+  meta.appendChild(el('span', {text: ' ' + n.id + ' · owner ' + (n.owner||'') + ' · ' + (n.block||'')}));
+  side.appendChild(meta);
+  if(n.def) side.appendChild(el('div', {cls:'defbox', text: n.def}));
+  else side.appendChild(el('p', {cls:'hint', text:'这张卡没有定义。'}));
+  const dl = el('dl', {cls:'kv'});
+  function kv(k, v){
+    dl.appendChild(el('dt', {text:k}));
+    dl.appendChild(el('dd', {}, [v]));
+  }
+  kv('来源', el('span', {text: n.src || '—'}));
+  if(p){
+    const a = el('a', {text: p.name, onclick: () => showCard(p.id)});
+    a.addEventListener('click', e => e.preventDefault());
+    kv('上级', a);
+  } else kv('上级', el('span', {text:'—'}));
+  const kidsBox = el('span');
+  const ch = childrenOf(id);
+  if(ch.length){
+    ch.forEach((c, i) => {
+      if(i) kidsBox.appendChild(el('span', {text:'、'}));
+      const a = el('a', {text: BY[c].name, onclick: () => showCard(c.id)});
+      a.addEventListener('click', e => e.preventDefault());
+      kidsBox.appendChild(a);
+    });
+  } else kidsBox.textContent = '无';
+  kv('下级', kidsBox);
+  side.appendChild(dl);
+}
+
+function showOverview(){
+  const side = document.getElementById('side');
+  side.replaceChildren();
+  side.appendChild(el('h3', {text:'概览'}));
+  side.appendChild(el('p', {cls:'hint', text:'点左边任意条目看这张卡的详情。'}));
+  const dl = el('dl', {cls:'kv'});
+  dl.appendChild(el('dt', {text:'卡片'}));
+  dl.appendChild(el('dd', {}, [el('span', {text: DATA.nodes.length + ' 张'})]));
+  dl.appendChild(el('dt', {text:'根系统'}));
+  dl.appendChild(el('dd', {}, [el('span', {text: roots.length + ' 个'})]));
+  side.appendChild(dl);
+  side.appendChild(el('h3', {text:'最大的系统根', cls:'mt'}));
+  const top = roots.slice().sort((a,b)=> size(b)-size(a)).slice(0,10);
+  const box = el('div');
+  top.forEach(id => {
+    const row = el('div', {cls:'tree-row'});
+    row.appendChild(el('b', {text: BY[id].name, onclick: () => showCard(id)}));
+    row.appendChild(el('span', {cls:'t', text: size(id) + ' 张'}));
+    box.appendChild(row);
+  });
+  side.appendChild(box);
+}
+
+// ---------- 视图切换 ----------
+function switchView(v){
+  view = v;
+  document.getElementById('tabSun').className = 'ghost' + (v==='sun' ? ' on' : '');
+  document.getElementById('tabTree').className = 'ghost' + (v==='tree' ? ' on' : '');
+  document.getElementById('sun').style.display = (v==='sun' ? 'block' : 'none');
+  document.getElementById('legend').style.display = (v==='sun' ? 'flex' : 'none');
+  document.getElementById('tree').style.display = (v==='tree' ? 'block' : 'none');
+  document.getElementById('crumb').style.display = (v==='sun' ? 'flex' : 'none');
+  if(v==='tree') drawTree(); else drawSun();
+}
+document.getElementById('tabSun').addEventListener('click', () => switchView('sun'));
+document.getElementById('tabTree').addEventListener('click', () => switchView('tree'));
+document.getElementById('btnExpand').addEventListener('click', () => { DATA.nodes.forEach(n => treeOpen.add(n.id)); drawTree(); });
+document.getElementById('btnCollapse').addEventListener('click', () => { treeOpen = new Set(); roots.forEach(r => treeOpen.add(r)); drawTree(); });
+(function(){
+  const legend = document.getElementById('legend');
+  legend.replaceChildren();
+  TYPES.forEach(t => {
+    const s = el('span');
+    const i = el('i');
+    i.style.background = COLOR[t];
+    s.appendChild(i);
+    s.appendChild(el('span', {text: t}));
+    legend.appendChild(s);
+  });
+})();
+drawCrumb();
+drawSun();
+showOverview();
+window.addEventListener('resize', () => { if(view === 'sun') drawSun(); });
+</script>
+</body>
+</html>

@@ -536,6 +536,8 @@ def build(cfg: Config) -> int:
         _drop_banner_snapshot(cfg)   # 横幅 ④ 同步成「未编译」，别让页面报着一个刚被删的快照
         from .graph_html import write_html
         write_html(cfg)
+        from .map_html import write_html as write_map
+        write_map(cfg, onto)
         print(f"build：{m['cards']} 张卡 → {m['edges']} 条边 → {m['rewrite_terms']} 个 rewrite 词；{len(probs)} 个问题 → 快照未写，旧快照已删")
         print("  产物已写出但未过关（清单见上）：处理后 `knowledger check` → `knowledger build`")
         return 1
@@ -545,6 +547,8 @@ def build(cfg: Config) -> int:
     print(f"快照 {len(onto['entities']) - n_draft} 张（排除 draft {n_draft} / deprecated {m['deprecated']}）→ {snap.relative_to(cfg.root)}（索引，分片在 build/snapshot/）")
     from .graph_html import write_html
     write_html(cfg)
+    from .map_html import write_html as write_map
+    write_map(cfg, onto)   # 旭日图 + 树（给人看结构）
     return 0
 
 

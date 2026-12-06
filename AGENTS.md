@@ -12,6 +12,6 @@ links:
 wiki: 
 
 ## 状态区
-status: 运营中（v0.4.0 + S0'–S4'：基线/台账/import-table/align/unplaced/activate/recall --id/快照分片；107 测试）
-next: 待归位 11 张人工改挂（Rita）→ 外围素材补 keyword CSV 路径 → MCP 远程（S5，另案）→ 市场叫法别名表 Rita/黄玉确认；细节 docs/align-pipeline-design-v2.md 与 docs/HANDOVER.md（本地，不入仓）
-updated: 2026-12-05
+status: 运营中（v0.4.0 + S0'–S6；正也实例 783 卡全量过审 + pi MCP 已接入；114 测试）
+next: PyPI 发布（未发）→ MCP 远程（S5，另案）→ 清 2 张垃圾 staging 卡（D-10B8EC86 .DS_Store / D-5BEC93DE 源已消失）→ 实例根目录 snapshot/ 旧格式遗留（真产物在 build/）→ 外围卡 reviewer 字段仍是「待补」；工具仓不推 GitHub（Step 2026-12-06 决定）；细节 docs/align-pipeline-design-v2.md 与 docs/HANDOVER.md（本地，不入仓）
+updated: 2026-12-06

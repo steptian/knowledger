@@ -340,7 +340,7 @@ class _Bearer:
 def serve(root: str | None = None, http: bool = False, host: str = "127.0.0.1",
           port: int = 8848, token: str | None = None, allowed_hosts: list[str] | None = None,
           tokens_file: str | None = None, admin_port: int | None = None,
-          admin_token: str | None = None) -> int:
+          admin_token: str | None = None, public_url: str = "") -> int:
     """Entry point for `knowledger serve`. Resolves config lazily so the server starts fast.
 
     http=True → streamable-http（远程调用）：端点 /mcp
@@ -384,7 +384,7 @@ def serve(root: str | None = None, http: bool = False, host: str = "127.0.0.1",
         import threading
 
         from .remote import admin_app
-        cfg = uvicorn.Config(admin_app(store, admin_token), host="127.0.0.1", port=admin_port,
+        cfg = uvicorn.Config(admin_app(store, admin_token, public_url), host="127.0.0.1", port=admin_port,
                              log_level="warning")
         threading.Thread(target=uvicorn.Server(cfg).run, daemon=True).start()
         sys.stderr.write(f"knowledger token 管理界面 http://127.0.0.1:{admin_port}/\n")

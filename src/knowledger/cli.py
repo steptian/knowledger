@@ -89,7 +89,8 @@ def _serve(a) -> int:
                  allowed_hosts=[h for h in (a.allowed_hosts or "").split(",") if h],
                  tokens_file=a.tokens_file or None,
                  admin_port=a.admin_port or None,
-                 admin_token=os.environ.get(a.admin_token_env) if a.admin_port else None)
+                 admin_token=os.environ.get(a.admin_token_env) if a.admin_port else None,
+                 public_url=a.public_url)
 
 
 def _token_cmd(a) -> int:
@@ -206,6 +207,8 @@ def main(argv: list[str] | None = None) -> int:
                       help="起一个只绑 127.0.0.1 的 token 管理界面（需 --tokens-file + admin token）")
     ap_.add_argument("--admin-token-env", default="KNOWLEDGER_ADMIN_TOKEN",
                       help="从哪个环境变量读管理界面 admin token（默认 KNOWLEDGER_ADMIN_TOKEN）")
+    ap_.add_argument("--public-url", default="",
+                      help="对外 MCP 端点 URL（如 https://kb.example.com/mcp）——管理界面用它生成安装文本")
     ap_.set_defaults(fn=_serve)
     itb = sp.add_parser("import-table", help="核心表 xlsx → 核心卡（每行一卡，id=F-<功能ID>，层级 → contains 边；合并写）")
     itb.add_argument("xlsx")

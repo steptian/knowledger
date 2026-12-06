@@ -1,4 +1,5 @@
 """远程 token 管理与角色门禁的最小自检（无框架，pytest 兼容）。"""
+
 from __future__ import annotations
 
 import asyncio
@@ -19,7 +20,11 @@ def _status(gate: RoleGate, token: str | None, body: dict) -> int:
     gate.app = app
 
     async def receive():
-        return {"type": "http.request", "body": json.dumps(body).encode(), "more_body": False}
+        return {
+            "type": "http.request",
+            "body": json.dumps(body).encode(),
+            "more_body": False,
+        }
 
     async def send(message):
         if message["type"] == "http.response.start":
@@ -53,12 +58,30 @@ def test_role_gate_blocks_write_for_readonly(tmp_path):
     ro = store.create("只读的人", READONLY_ROLE)
     full = store.create("有权限的人", "full")
 
-    assert _status(gate, ro.token, {"method": "tools/call",
-                                     "params": {"name": "knowledger_approve"}}) == 403
-    assert _status(gate, ro.token, {"method": "tools/call",
-                                     "params": {"name": "knowledger_recall"}}) == 200
-    assert _status(gate, full.token, {"method": "tools/call",
-                                       "params": {"name": "knowledger_approve"}}) == 200
+    assert (
+        _status(
+            gate,
+            ro.token,
+            {"method": "tools/call", "params": {"name": "knowledger_approve"}},
+        )
+        == 403
+    )
+    assert (
+        _status(
+            gate,
+            ro.token,
+            {"method": "tools/call", "params": {"name": "knowledger_recall"}},
+        )
+        == 200
+    )
+    assert (
+        _status(
+            gate,
+            full.token,
+            {"method": "tools/call", "params": {"name": "knowledger_approve"}},
+        )
+        == 200
+    )
 
 
 def test_role_gate_rejects_unknown_token(tmp_path):

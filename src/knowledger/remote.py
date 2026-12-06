@@ -379,6 +379,12 @@ def admin_app(store: TokenStore, admin_token: str, public_url: str = "", secure_
         return bool(ck) and _check_session(admin_token, ck)
 
     async def index(request):
+        # 每次内容变更 → 版本号变 → 浏览器一定拿到新页面（绕开旧缓存）
+        import hashlib
+        ver = hashlib.sha256(ADMIN_HTML.encode("utf-8")).hexdigest()[:8]
+        if request.query_params.get("v") != ver:
+            from starlette.responses import RedirectResponse
+            return RedirectResponse(f"/admin/?v={ver}", status_code=302)
         return HTMLResponse(ADMIN_HTML.replace("{FAVICON}", favicon_data_uri()))
 
     async def api_login(request):

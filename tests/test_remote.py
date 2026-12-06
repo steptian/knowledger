@@ -119,6 +119,7 @@ def test_admin_detail_accepts_truncated_token(tmp_path):
     from starlette.testclient import TestClient
 
     from knowledger.remote import admin_app
+
     store = _store(tmp_path)
     store.create("某人", READONLY_ROLE)
     client = TestClient(admin_app(store, "adm-secret"))

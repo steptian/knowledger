@@ -5,7 +5,8 @@ from __future__ import annotations
 import asyncio
 import json
 
-from knowledger.remote import READONLY_ROLE, RoleGate, TokenStore, WRITE_TOOLS
+from knowledger import remote  # noqa: E402
+from knowledger.remote import READONLY_ROLE, RoleGate, TokenStore, WRITE_TOOLS  # noqa: E402
 
 
 def _status(gate: RoleGate, token: str | None, body: dict) -> int:
@@ -94,3 +95,34 @@ def test_role_gate_rejects_unknown_token(tmp_path):
 def test_write_tools_list_is_stable():
     assert "knowledger_approve" in WRITE_TOOLS
     assert "knowledger_recall" not in WRITE_TOOLS
+
+
+def test_session_cookie_roundtrip():
+    secret = "admin-secret"
+    sess = remote._make_session(secret)
+    assert remote._check_session(secret, sess) is True
+    assert remote._check_session("other-secret", sess) is False
+    assert remote._check_session(secret, "garbage") is False
+
+
+def test_admin_login_sets_cookie_and_api_uses_it(tmp_path):
+    from starlette.testclient import TestClient
+
+    from knowledger.remote import admin_app
+    store = _store(tmp_path)
+    app = admin_app(store, "adm-secret", public_url="https://kb.example.com/mcp")
+    client = TestClient(app)
+
+    assert client.get("/admin/api/tokens").status_code == 401
+    assert client.post("/admin/api/login", json={"token": "wrong"}).status_code == 401
+
+    r = client.post("/admin/api/login", json={"token": "adm-secret"})
+    assert r.status_code == 200
+    assert remote.SESSION_COOKIE in client.cookies
+
+    r = client.get("/admin/api/tokens")
+    assert r.status_code == 200
+    assert r.json()["url"] == "https://kb.example.com/mcp"
+
+    client.post("/admin/api/logout")
+    assert client.get("/admin/api/tokens").status_code == 401

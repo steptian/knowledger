@@ -43,3 +43,10 @@ src = ["src"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["knowledger"]
+
+[tool.pyright]
+include = ["src", "tests"]
+extraPaths = ["src"]
+# 本机 venv（装了 mcp / starlette 等可选 extra）；类型检查用它的解释器
+venvPath = "/Users/steptian/.openharness-venv/.."
+venv = ".openharness-venv"

@@ -173,10 +173,28 @@ class RoleGate:
 
 # ---------------- 管理界面（只绑 127.0.0.1） ----------------
 
+# favicon：内联 SVG data URI（零文件、零路由；现代浏览器都认）
+FAVICON_SVG = (
+    "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'>"
+    "<rect width='32' height='32' rx='7' fill='#23201C'/>"
+    "<rect x='7' y='9' width='18' height='3.2' rx='1.6' fill='#E8A33D'/>"
+    "<rect x='7' y='14.4' width='13' height='3.2' rx='1.6' fill='#F0E6D2'/>"
+    "<rect x='7' y='19.8' width='8' height='3.2' rx='1.6' fill='#F0E6D2' opacity='.7'/>"
+    "</svg>"
+)
+
+
+def favicon_data_uri() -> str:
+    from urllib.parse import quote
+    return "data:image/svg+xml," + quote(FAVICON_SVG, safe="")
+
+
 ADMIN_HTML = """<!doctype html><html lang="zh"><head><meta charset="utf-8">
-<title>knowledger token 管理</title><style>
-body{font:14px/1.6 -apple-system,sans-serif;margin:2rem auto;max-width:900px;color:#222}
-h1{font-size:18px}table{border-collapse:collapse;width:100%;margin:1rem 0}
+<title>knowledger token 管理</title>
+<link rel="icon" type="image/svg+xml" href="{FAVICON}"><style>
+body{font:14px/1.6 -apple-system,sans-serif;margin:2rem auto;max-width:920px;color:#222}
+h1{font-size:18px}h2{font-size:15px}
+table{border-collapse:collapse;width:100%;margin:1rem 0}
 th,td{border-bottom:1px solid #ddd;padding:.4rem .6rem;text-align:left;vertical-align:top}
 input,select,button{font:inherit;padding:.3rem .5rem;margin-right:.4rem}
 .badge{padding:.1rem .4rem;border-radius:3px;background:#eee;font-size:12px}
@@ -185,44 +203,62 @@ input,select,button{font:inherit;padding:.3rem .5rem;margin-right:.4rem}
 code,pre{background:#f6f6f6;padding:.1rem .3rem;border-radius:3px;font-size:12px}
 pre{padding:.7rem;overflow:auto;white-space:pre-wrap}
 .tip{color:#666;font-size:12px}
+.hide{display:none}
+#login{max-width:420px;padding:1.2rem;border:1px solid #ddd;border-radius:6px;margin-top:3rem}
 </style></head><body>
 <h1>knowledger token 管理</h1>
-<p class="tip">端点 <code id="url"></code> · 隧道：<code>ssh -L 8849:127.0.0.1:8849 root@121.41.39.12</code> → 打开 <code>http://127.0.0.1:8849/</code></p>
-<p class="err" id="err"></p>
-<p><input id="adm" placeholder="admin token（服务器 KNOWLEDGER_ADMIN_TOKEN）" size="40">
-<button onclick="save()">保存</button></p>
-<h3>签发新 token</h3>
-<p><input id="name" placeholder="名字（如 张三）" size="20">
-<select id="role"><option value="readonly">只读</option><option value="full">全权</option></select>
-<button onclick="create()">签发</button></p>
-<p id="newtok" class="ok"></p>
-<h3>现有 token</h3>
-<table><tr><th>名字</th><th>角色</th><th>令牌</th><th>签发时间</th><th>操作</th></tr>
-<tbody id="rows"></tbody></table>
-<h3>安装文本模板（占位版）</h3>
-<pre id="tpl"></pre>
+<p class="tip">端点 <code id="url">(加载中)</code> · 登录后：签发/撤销 token、一键复制 MCP 安装文本</p>
+
+<div id="login">
+  <h2>登录</h2>
+  <p class="err" id="loginerr"></p>
+  <input id="pwd" placeholder="admin token" size="34" type="password">
+  <button onclick="login()">进入</button>
+  <p class="tip">admin token 在服务器 <code>/data/knowledger/admin_token</code>；本机副本 <code>~/.pi/agent/knowledger-admin.token</code></p>
+</div>
+
+<div id="panel" class="hide">
+  <p>已登录 · <button onclick="logout()">退出</button></p>
+  <p class="err" id="err"></p>
+  <h2>签发新 token</h2>
+  <p><input id="name" placeholder="名字（如 张三）" size="20">
+  <select id="role"><option value="readonly">只读</option><option value="full">全权</option></select>
+  <button onclick="create()">签发</button></p>
+  <p id="newtok" class="ok"></p>
+  <h2>现有 token</h2>
+  <table><tr><th>名字</th><th>角色</th><th>令牌</th><th>签发时间</th><th>操作</th></tr>
+  <tbody id="rows"></tbody></table>
+  <h2>安装文本模板（占位版）</h2>
+  <pre id="tpl"></pre>
+</div>
+
 <script>
 const $ = id => document.getElementById(id);
-let ADM = localStorage.getItem('kl_admin') || '';
-$('adm').value = ADM;
-const URL = new URLSearchParams(location.search).get('url') || '';
-$('url').textContent = URL || '(未配置)';
-function save(){ ADM = $('adm').value.trim(); localStorage.setItem('kl_admin', ADM); load(); }
-function err(m){ $('err').textContent = m; }
+function err(m){ $('err').textContent = m; $('loginerr').textContent = ''; }
 function ok(m){ $('err').textContent = ''; $('newtok').textContent = m || ''; }
 async function api(path, opt={}){
-  const r = await fetch(path, {...opt, headers: {'Authorization':'Bearer '+ADM, 'Content-Type':'application/json', ...(opt.headers||{})}});
+  const r = await fetch(path, {credentials:'same-origin', ...opt,
+    headers: {'Content-Type':'application/json', ...(opt.headers||{})}});
+  if(r.status === 401) throw new Error('需要登录');
   const d = await r.json().catch(()=>({error:'bad json'}));
   if(!r.ok) throw new Error(d.error || r.status);
   return d;
 }
-async function copy(text, label){
-  try{ await navigator.clipboard.writeText(text); ok('已复制'+label); }
-  catch(e){ ok('复制失败，请手动选中：'+text.slice(0,80)); }
+async function login(){
+  try{
+    await api('/admin/api/login', {method:'POST', body: JSON.stringify({token: $('pwd').value.trim()})});
+    $('pwd').value='';
+    show();
+  }catch(e){ $('loginerr').textContent = '登录失败：' + e.message; }
 }
-async function load(){
+async function logout(){
+  await api('/admin/api/logout', {method:'POST'});
+  $('panel').classList.add('hide'); $('login').classList.remove('hide');
+}
+async function show(){
   try{
     const d = await api('/admin/api/tokens');
+    $('login').classList.add('hide'); $('panel').classList.remove('hide');
     $('rows').innerHTML = d.tokens.map(t=>`<tr><td>${t.name}</td>
       <td><span class="badge ${t.role}">${t.role==='full'?'全权':'只读'}</span></td>
       <td><code>${t.token}</code></td><td>${t.created}</td>
@@ -232,7 +268,14 @@ async function load(){
     if(d.template) $('tpl').textContent = d.template;
     if(d.url) $('url').textContent = d.url;
     err('');
-  }catch(e){ err('加载失败：'+e.message); }
+  }catch(e){
+    if(/登录/.test(e.message)){ $('login').classList.remove('hide'); $('panel').classList.add('hide'); }
+    else err('加载失败：'+e.message);
+  }
+}
+async function copy(text, label){
+  try{ await navigator.clipboard.writeText(text); ok('已复制'+label); }
+  catch(e){ ok('复制失败，请手动选中：'+text.slice(0,80)); }
 }
 async function copyToken(t){
   const d = await api('/admin/api/tokens/'+encodeURIComponent(t));
@@ -246,15 +289,43 @@ async function create(){
   try{
     const d = await api('/admin/api/tokens', {method:'POST', body: JSON.stringify({name:$('name').value, role:$('role').value})});
     ok('已签发：'+d.name+'（'+(d.role==='full'?'全权':'只读')+'）\nBearer '+d.token);
-    $('name').value=''; load();
+    $('name').value=''; show();
   }catch(e){ err('签发失败：'+e.message); }
 }
 async function revoke(t){
-  try{ await api('/admin/api/tokens/'+encodeURIComponent(t), {method:'DELETE'}); load(); }
+  try{ await api('/admin/api/tokens/'+encodeURIComponent(t), {method:'DELETE'}); show(); }
   catch(e){ err('撤销失败：'+e.message); }
 }
-load();
+show();
 </script></body></html>"""
+
+SESSION_COOKIE = "kl_admin_session"
+SESSION_TTL = 1800   # 30 分钟
+
+
+def _sign(secret: str, expiry: int) -> str:
+    import hashlib
+    import hmac
+    return hmac.new(secret.encode(), str(expiry).encode(), hashlib.sha256).hexdigest()[:32]
+
+
+def _make_session(secret: str, ttl: int = SESSION_TTL) -> str:
+    import time
+    exp = int(time.time()) + ttl
+    return f"{exp}.{_sign(secret, exp)}"
+
+
+def _check_session(secret: str, value: str) -> bool:
+    import hmac
+    import time
+    try:
+        exp_s, sig = value.split(".", 1)
+        exp = int(exp_s)
+    except (ValueError, AttributeError):
+        return False
+    if exp < time.time():
+        return False
+    return hmac.compare_digest(sig, _sign(secret, exp))
 
 
 def _client_config(public_url: str, token: str) -> str:
@@ -277,17 +348,44 @@ def _client_config(public_url: str, token: str) -> str:
     return "\n".join(lines).strip()
 
 
-def admin_app(store: TokenStore, admin_token: str, public_url: str = ""):
-    """Starlette app：管理界面 + 管理 API（admin token 保护）。"""
+def admin_app(store: TokenStore, admin_token: str, public_url: str = "", secure_cookie: bool = False):
+    """Starlette app：管理界面 + 管理 API。
+
+    登录：POST /admin/api/login {token} → 校验通过发 30 分钟 session cookie（httponly）。
+    之后所有接口认 cookie；Bearer admin token 仍然可用（给 curl / CLI）。
+
+    ponytail: cookie 默认不设 Secure——走 SSH 隧道（http）时也要能用；
+    公网访问时 nginx 强制 301 到 https，密码本身是走 https 进来的。
+    """
     from starlette.applications import Starlette
     from starlette.responses import HTMLResponse, JSONResponse
     from starlette.routing import Route
 
     def _guard(request) -> bool:
-        return request.headers.get("authorization", "") == f"Bearer {admin_token}"
+        if request.headers.get("authorization", "") == f"Bearer {admin_token}":
+            return True
+        ck = request.cookies.get(SESSION_COOKIE)
+        return bool(ck) and _check_session(admin_token, ck)
 
     async def index(request):
-        return HTMLResponse(ADMIN_HTML)
+        return HTMLResponse(ADMIN_HTML.replace("{FAVICON}", favicon_data_uri()))
+
+    async def api_login(request):
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        if str(body.get("token") or "") != admin_token:
+            return JSONResponse({"error": "token 不对"}, status_code=401)
+        resp = JSONResponse({"ok": True})
+        resp.set_cookie(SESSION_COOKIE, _make_session(admin_token), max_age=SESSION_TTL,
+                        httponly=True, samesite="strict", secure=secure_cookie, path="/admin")
+        return resp
+
+    async def api_logout(request):
+        resp = JSONResponse({"ok": True})
+        resp.delete_cookie(SESSION_COOKIE, path="/admin")
+        return resp
 
     async def api_list(request):
         if not _guard(request):
@@ -333,6 +431,8 @@ def admin_app(store: TokenStore, admin_token: str, public_url: str = ""):
     return Starlette(routes=[
         Route("/admin", endpoint=index),
         Route("/admin/", endpoint=index),
+        Route("/admin/api/login", endpoint=api_login, methods=["POST"]),
+        Route("/admin/api/logout", endpoint=api_logout, methods=["POST"]),
         Route("/admin/api/tokens", endpoint=api_list),
         Route("/admin/api/tokens", endpoint=api_create, methods=["POST"]),
         Route("/admin/api/tokens/{token}", endpoint=api_detail),

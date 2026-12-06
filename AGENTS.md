@@ -12,6 +12,6 @@ links:
 wiki: 
 
 ## 状态区
-status: 运营中（v0.4.0 + S0'–S6；正也实例 783 卡全量过审 + pi MCP 已接入；114 测试）
-next: 工具仓 codeup 落位完成（origin=git@codeup.aliyun.com:feilian/knowledger.git，私有；GitHub remote 保留但不推）→ PyPI 发布（未发）→ MCP 远程（S5，另案）→ 清 2 张垃圾 staging 卡（D-10B8EC86 .DS_Store / D-5BEC93DE 源已消失）→ 实例根目录 snapshot/ 旧格式遗留（真产物在 build/）→ 外围卡 reviewer 字段仍是「待补」；细节 docs/align-pipeline-design-v2.md 与 docs/HANDOVER.md（本地，不入仓）
+status: 运营中（v0.4.0 + S0'–S6 + S5 远程；正也实例 783 卡全量过审；pi MCP 已接入；114 测试）
+next: S5 远程端点已上线 https://kb.zuochuan.vip/mcp（佐川新机 121.41.39.12，supervisor + nginx + acme.sh，Bearer token 门禁）→ 待办：Mac 本机 DNS 负缓存需 flush（kb.zuochuan.vip 解析不到）→ PyPI 发布 → 清 2 张垃圾 staging 卡 → 实例根目录 snapshot/ 旧格式遗留 → 外围卡 reviewer 字段仍是「待补」；细节 docs/align-pipeline-design-v2.md 与 docs/HANDOVER.md（本地，不入仓）
 updated: 2026-12-06

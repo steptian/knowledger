@@ -331,7 +331,8 @@ def admin_app(store: TokenStore, admin_token: str, public_url: str = ""):
         return JSONResponse({"revoked": ok})
 
     return Starlette(routes=[
-        Route("/", endpoint=index),
+        Route("/admin", endpoint=index),
+        Route("/admin/", endpoint=index),
         Route("/admin/api/tokens", endpoint=api_list),
         Route("/admin/api/tokens", endpoint=api_create, methods=["POST"]),
         Route("/admin/api/tokens/{token}", endpoint=api_detail),

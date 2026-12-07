@@ -457,22 +457,24 @@ def _sign(secret: str, payload: str) -> str:
 
 
 def _make_session(secret: str, ttl: int = SESSION_TTL) -> str:
+    """管理端会话：格式与检索端一致（前缀.过期.签名），这样一套 _token_of 能同时认两种 cookie。"""
     import time
     exp = int(time.time()) + ttl
-    return f"{exp}.{_sign(secret, str(exp))}"
+    payload = f"{secret[:8]}.{exp}"
+    return f"{payload}.{_sign(secret, payload)}"
 
 
 def _check_session(secret: str, value: str) -> bool:
     import hmac
     import time
     try:
-        exp_s, sig = value.split(".", 1)
+        _prefix, exp_s, sig = value.split(".", 2)
         exp = int(exp_s)
     except (ValueError, AttributeError):
         return False
     if exp < time.time():
         return False
-    return hmac.compare_digest(sig, _sign(secret, str(exp)))
+    return hmac.compare_digest(sig, _sign(secret, f"{_prefix}.{exp_s}"))
 
 
 def _client_config(public_url: str, token: str) -> str:
@@ -533,12 +535,12 @@ def admin_app(store: TokenStore, admin_token: str, public_url: str = "", secure_
             return JSONResponse({"error": "token 不对"}, status_code=401)
         resp = JSONResponse({"ok": True})
         resp.set_cookie(SESSION_COOKIE, _make_session(admin_token), max_age=SESSION_TTL,
-                        httponly=True, samesite="strict", secure=secure_cookie, path="/admin")
+                        httponly=True, samesite="strict", secure=secure_cookie, path="/")
         return resp
 
     async def api_logout(request):
         resp = JSONResponse({"ok": True})
-        resp.delete_cookie(SESSION_COOKIE, path="/admin")
+        resp.delete_cookie(SESSION_COOKIE, path="/")
         return resp
 
     async def api_list(request):
@@ -777,13 +779,25 @@ function cardHtml(d){
     + '<h3 style="margin:0 0 .55rem">'+esc(c.name)+'</h3>'
     + (d.parent?('<p class="hint" style="margin:.2rem 0">上级：<a href="#" data-goto="'+d.parent.id+'">'+esc(d.parent.name)+'</a></p>'):'')
     + (c.definition?('<div class="defbox">'+esc(c.definition)+'</div>'):'')
-    + (c.raw_preview?('<div class="rawbox" id="rawbox-'+esc(c.id)+'"><div class="rawhead">原文（源文件：'+esc(c.src||'')+'） · <a href="/search/api/raw?path='+encodeURIComponent(c.src||'')+'&download=1'">下载原件</a></div><div class="rawcontent" data-raw-id="'+esc(c.id)+'">'+c.raw_preview+'</div><button class="ghost mini" data-raw-src="'+esc(c.src)+'" data-raw-id="'+esc(c.id)+'">展开全文</button></div>':(c.raw_note?('<p class="hint" style="margin:.5rem 0 0">'+esc(c.raw_note)+'</p>'):''))
+    + ''
     + '<dl class="kv">'
     + '<dt>来源</dt><dd>'+esc(src||'—')+(ev.src?('<br><span class="hint">'+esc(ev.src)+'</span>'):'')+'</dd>'
     + '<dt>术语</dt><dd>'+esc((c.candidates||[]).join('、')||'—')+'</dd>'
     + '<dt>下级</dt><dd>'+kids+'</dd>'
     + '<dt>关系</dt><dd>'+rels+'</dd>'
     + '</dl>';
+}
+function el(tag, opts, kids){
+  const n = document.createElement(tag);
+  if(opts) Object.keys(opts).forEach(k => {
+    if(k === 'text') n.textContent = opts[k];
+    else if(k === 'cls') n.className = opts[k];
+    else if(k === 'onclick') n.addEventListener('click', opts[k]);
+    else if(k === 'style') n.style.cssText = opts[k];
+    else n.setAttribute(k, opts[k]);
+  });
+  (kids||[]).forEach(c => n.appendChild(c));
+  return n;
 }
 function putHtml(el, html){
   const doc = new DOMParser().parseFromString(html, 'text/html');
@@ -802,6 +816,39 @@ async function loadRaw(src, cid){
     if(btn) btn.remove();
   }catch(e){ target.textContent = '读不了原文：'+e.message; }
 }
+function fillRaw(container, d){
+  const c = d.card || {};
+  if(!c.raw_preview && !c.raw_note) return;
+  const box = el('div', {cls:'rawbox'});
+  box.appendChild(el('div', {cls:'rawhead', text:'原文（源文件：' + (c.src||'') + '）'}));
+  if(c.raw_preview){
+    const content = el('div', {cls:'rawcontent'});
+    putHtml(content, c.raw_preview);
+    box.appendChild(content);
+    const row = el('div', {cls:'row'});
+    row.style.padding = '0 .7rem .6rem';
+    const btn = el('button', {cls:'ghost mini', text:'展开全文'});
+    btn.addEventListener('click', async () => {
+      try{
+        const rr = await fetch('/search/api/raw?path=' + encodeURIComponent(c.src||''), {credentials:'same-origin'});
+        if(!rr.ok) throw new Error('HTTP ' + rr.status);
+        const dd = await rr.json();
+        putHtml(content, dd.html || '');
+        btn.remove();
+      }catch(e){ content.textContent = '读不了原文：' + e.message; }
+    });
+    const dl = el('button', {cls:'ghost mini', text:'下载原件'});
+    dl.addEventListener('click', () => {
+      window.open('/search/api/raw?path=' + encodeURIComponent(c.src||'') + '&download=1', '_blank');
+    });
+    row.appendChild(btn);
+    row.appendChild(dl);
+    box.appendChild(row);
+  }else{
+    box.appendChild(el('p', {cls:'hint', text: c.raw_note}));
+  }
+  container.appendChild(box);
+}
 async function openCard(id, modal){
   if(!modal){
     document.querySelectorAll('#tree summary.sel').forEach(e=>e.classList.remove('sel'));
@@ -811,10 +858,14 @@ async function openCard(id, modal){
   try{
     const d = await api('/search/api/card?id='+encodeURIComponent(id));
     if(modal){
-      $('modalBody').innerHTML = cardHtml(d);
+      const box = $('modalBody');
+      box.innerHTML = cardHtml(d);
+      fillRaw(box, d);
       $('cardModal').showModal();
     }else{
-      $('detail').innerHTML = cardHtml(d);
+      const box = $('detail');
+      box.innerHTML = cardHtml(d);
+      fillRaw(box, d);
     }
   }catch(e){
     const msg = '<p class="err">'+esc(e.message)+'</p>';
@@ -823,6 +874,8 @@ async function openCard(id, modal){
   }
 }
 document.addEventListener('click', e => {
+  const dl = e.target.closest('[data-dl-src]');
+  if(dl){ e.preventDefault(); window.open('/search/api/raw?path=' + encodeURIComponent(dl.getAttribute('data-dl-src')) + '&download=1', '_blank'); return; }
   const rawBtn = e.target.closest('button[data-raw-src]');
   if(rawBtn){ e.preventDefault(); loadRaw(rawBtn.getAttribute('data-raw-src'), rawBtn.getAttribute('data-raw-id')); return; }
   const link = e.target.closest('a[data-goto]');
@@ -849,19 +902,33 @@ def _issue_kb_session(secret: str, token: str, ttl: int = SESSION_TTL) -> str:
 
 
 def _verify_kb_session(secret: str, value: str) -> str | None:
-    """校验搜索页 cookie → 返回 token 前缀（拿它去 store 里找那枚 token）。"""
+    """校验 cookie → 返回 token 前缀（拿它去 store 里找那枚 token）。
+
+    兼容旧格式（exp.sig 两段）：老会话不该因为格式变了就突然掉登录。
+    """
     import hmac
     import time
+    parts = value.split(".")
     try:
-        prefix, exp_s, sig = value.split(".", 2)
-        exp = int(exp_s)
+        if len(parts) == 3:
+            prefix, exp_s, sig = parts
+            exp = int(exp_s)
+            if exp < time.time():
+                return None
+            if not hmac.compare_digest(sig, _sign(secret, f"{prefix}.{exp_s}")):
+                return None
+            return prefix
+        if len(parts) == 2:
+            exp_s, sig = parts
+            exp = int(exp_s)
+            if exp < time.time():
+                return None
+            if not hmac.compare_digest(sig, _sign(secret, str(exp))):
+                return None
+            return secret[:8]   # 旧格式是管理端会话（用 admin secret 签的）
     except (ValueError, AttributeError):
         return None
-    if exp < time.time():
-        return None
-    if not hmac.compare_digest(sig, _sign(secret, f"{prefix}.{exp_s}")):
-        return None
-    return prefix
+    return None
 
 
 def search_app(store: TokenStore, admin_token: str, kb_root, public_url: str = ""):
@@ -940,19 +1007,24 @@ def search_app(store: TokenStore, admin_token: str, kb_root, public_url: str = "
         return render(txt[:limit])
 
     def _token_of(request) -> str | None:
-        """cookie 里的 token 前缀 → 那枚 token（全串）。
+        """cookie → token 全串。
 
-        两种都认：tokens.json 里签发的 token；以及 admin token（管理员自己也得能查）。
+        两种 cookie 都认：检索端登录发的（KB_COOKIE）、管理端登录发的（SESSION_COOKIE）。
+        所以在 /admin/ 登录一次，/search/ 与 /map/ 不用再登；反过来用知识库 token 登录检索端，
+        管理端仍要 admin token（管理面不因只读 token 放开）。
         """
-        ck = request.cookies.get(KB_COOKIE)
-        prefix = _verify_kb_session(admin_token, ck) if ck else None
-        if not prefix:
-            return None
-        hits = [t for t in store.list() if t.token.startswith(prefix)]
-        if len(hits) == 1:
-            return hits[0].token
-        if admin_token.startswith(prefix):
-            return admin_token
+        for name in (KB_COOKIE, SESSION_COOKIE):
+            ck = request.cookies.get(name)
+            if not ck:
+                continue
+            prefix = _verify_kb_session(admin_token, ck)
+            if not prefix:
+                continue
+            hits = [t for t in store.list() if t.token.startswith(prefix)]
+            if len(hits) == 1:
+                return hits[0].token
+            if admin_token.startswith(prefix):
+                return admin_token
         return None
 
     async def index(request):

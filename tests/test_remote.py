@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from pathlib import Path
 
 from knowledger import remote  # noqa: E402
 from knowledger.remote import READONLY_ROLE, RoleGate, TokenStore, WRITE_TOOLS  # noqa: E402
@@ -90,6 +91,33 @@ def test_role_gate_rejects_unknown_token(tmp_path):
     store.create("有人", READONLY_ROLE)
     gate = RoleGate(app=None, store=store)
     assert _status(gate, "not-a-real-token", {"method": "tools/list"}) == 401
+
+
+def _js_of(html: str) -> str:
+    import re
+    return "\n".join(re.findall(r"<script>(.*?)</script>", html, re.S))
+
+
+def test_all_pages_js_have_no_syntax_error(tmp_path):
+    """每个内嵌脚本都要能解析——页面脚本坏掉时按钮全部失灵且不报错（2026-12-07 踩过两次）。"""
+    import shutil
+    import subprocess
+
+    if not shutil.which("node"):
+        import pytest
+        pytest.skip("没装 node，跳过 JS 语法检查")
+    from knowledger import remote
+    pages = {
+        "admin": _js_of(remote.ADMIN_HTML),
+        "search": _js_of(remote.SEARCH_HTML),
+        "map": _js_of((Path(__file__).resolve().parents[1] / "src" / "knowledger"
+                       / "templates" / "map.html").read_text(encoding="utf-8")),
+    }
+    for name, js in pages.items():
+        f = tmp_path / f"{name}.js"
+        f.write_text(js, encoding="utf-8")
+        r = subprocess.run(["node", "--check", str(f)], capture_output=True, text=True)
+        assert r.returncode == 0, f"{name}.js 语法错：{r.stderr[:400]}"
 
 
 def test_admin_page_js_has_no_syntax_error(tmp_path):
@@ -246,3 +274,23 @@ def test_admin_login_sets_cookie_and_api_uses_it(tmp_path):
 
     client.post("/admin/api/logout")
     assert client.get("/admin/api/tokens").status_code == 401
+
+
+def test_admin_session_also_opens_search(tmp_path):
+    """在 /admin/ 登录一次，/search/ 与 /map/ 不用再登（同一套 cookie，路径全站）。"""
+    from starlette.testclient import TestClient
+
+    from knowledger.remote import admin_app
+    store = _store(tmp_path)
+    kb = tmp_path / "kb"
+    (kb / "build").mkdir(parents=True)
+    (kb / "build" / "ontology.json").write_text(
+        '{"rewrite":{},"edges":[],"entities":[]}', encoding="utf-8")
+    client = TestClient(admin_app(store, "adm-secret", kb_root=str(kb)))
+
+    assert client.post("/admin/api/login", json={"token": "adm-secret"}).status_code == 200
+    # 管理端 cookie 直接可用于检索端
+    me = client.get("/search/api/me")
+    assert me.status_code == 200, me.text
+    assert me.json()["name"] == "管理员"
+    assert client.post("/search/api/query", json={"q": "x"}).status_code == 200

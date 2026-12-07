@@ -22,8 +22,9 @@ function svgEl(tag, attrs, text){
   return n;
 }
 function putHtml(target, html){
-  const doc = new DOMParser().parseFromString(html, 'text/html');
-  target.replaceChildren(...doc.body.childNodes);
+  const doc = new DOMParser().parseFromString(String(html == null ? '' : html), 'text/html');
+  const nodes = [...doc.body.childNodes];
+  target.replaceChildren(...nodes);
 }
 function toast(msg){
   let t = $('toast');

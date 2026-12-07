@@ -218,7 +218,12 @@ async function openCard(id, modal){
     body.appendChild(meta);
     if(c.definition) body.appendChild(el('div', {cls:'defbox', text: c.definition}));
     const dl = el('dl', {cls:'kv'});
-    function kv(k, v){ dl.appendChild(el('dt', {text:k})); dl.appendChild(el('dd', {}, [v])); }
+    function kv(k, v){
+      dl.appendChild(el('dt', {text:k}));
+      const dd = el('dd');
+      if(v instanceof Node) dd.appendChild(v); else dd.textContent = String(v == null ? '' : v);
+      dl.appendChild(dd);
+    }
     kv('来源', el('span', {text: (c.sources||[]).map(x => x.doc||'').join('、') || '—'}));
     if(d.parent){
       const a = el('a', {text: d.parent.name});
@@ -245,6 +250,7 @@ async function openCard(id, modal){
 function fillRaw(container, c){
   if(!c.raw_preview && !c.raw_note) return;
   const box = el('div', {cls:'rawbox'});
+  const fromFile = c.raw_from === 'file';
   const fromCard = c.raw_from === 'card';
   const head = c.raw_from === 'card' ? '原文（卡片内嵌 · 无独立源文件）'
               : (c.raw_from === 'none' ? '原文'
@@ -256,7 +262,7 @@ function fillRaw(container, c){
     box.appendChild(content);
     const row = el('div', {cls:'row'});
     row.style.padding = '0 .7rem .6rem';
-    const btn = fromCard ? null : el('button', {cls:'ghost mini', text:'展开全文'});
+    const btn = fromFile ? el('button', {cls:'ghost mini', text:'展开全文'}) : null;
     if(btn) btn.addEventListener('click', async () => {
       try{
         const rr = await api('/search/api/raw?path=' + encodeURIComponent(c.src||''));
@@ -264,14 +270,13 @@ function fillRaw(container, c){
         btn.remove();
       }catch(e){ content.textContent = '读不了原文：' + e.message; }
     });
-    const dl = el('a', {cls:'ghost mini', text:'下载原件',
-      href:'/search/api/raw?path=' + encodeURIComponent(c.src||'') + '&download=1'});
-    dl.setAttribute('target','_blank'); dl.setAttribute('rel','noopener');
-    dl.style.textDecoration='none';
+    const dl = fromFile ? el('a', {cls:'ghost mini', text:'下载原件',
+      href:'/search/api/raw?path=' + encodeURIComponent(c.src||'') + '&download=1'}) : null;
+    if(dl){ dl.setAttribute('target','_blank'); dl.setAttribute('rel','noopener'); dl.style.textDecoration='none'; }
     const cp = el('button', {cls:'ghost mini', text:'复制卡 id'});
     cp.addEventListener('click', () => copyText(c.id, ' 卡 id'));
     if(btn) row.appendChild(btn);
-    row.appendChild(dl); row.appendChild(cp);
+    if(dl) row.appendChild(dl); row.appendChild(cp);
     box.appendChild(row);
   }else{
     box.appendChild(el('p', {cls:'hint', text: c.raw_note}));

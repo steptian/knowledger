@@ -651,7 +651,7 @@ def search_app(store: TokenStore, admin_token: str, kb_root, public_url: str = "
         _txt, note = _raw_text(src)
         card["raw_note"] = note
         card["raw_preview"] = _raw_preview(src) if not note else ""
-        card["raw_from"] = "file"
+        card["raw_from"] = "file" if src else "none"
         if not src:
             # 核心表导入的卡没有单一源文档 → 回落读卡片里内嵌的「## 原文」段
             embedded = _card_raw((e.get("evidence") or {}).get("file") or "")

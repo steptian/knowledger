@@ -662,6 +662,7 @@ def search_app(store: TokenStore, admin_token: str, kb_root, public_url: str = "
                 card["raw_from"] = "card"
             else:
                 card["raw_preview"] = ""
+                card["raw_from"] = "none"
                 card["raw_note"] = ("这张卡来自核心表导入，没有单一源文档"
                                     " —— 内容以「定义」与「术语」为准。")
         return JSONResponse({"card": card, "parent": parent, "children": children, "edges": rels})

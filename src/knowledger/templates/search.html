@@ -246,9 +246,10 @@ function fillRaw(container, c){
   if(!c.raw_preview && !c.raw_note) return;
   const box = el('div', {cls:'rawbox'});
   const fromCard = c.raw_from === 'card';
-  box.appendChild(el('div', {cls:'rawhead', text: fromCard
-    ? '原文（卡片内嵌 · 无独立源文件）'
-    : '原文（源文件：' + (c.src||'') + '）'}));
+  const head = c.raw_from === 'card' ? '原文（卡片内嵌 · 无独立源文件）'
+              : (c.raw_from === 'none' ? '原文'
+              : '原文（源文件：' + (c.src||'') + '）');
+  box.appendChild(el('div', {cls:'rawhead', text: head}));
   if(c.raw_preview){
     const content = el('div', {cls:'rawcontent'});
     putHtml(content, c.raw_preview);

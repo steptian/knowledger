@@ -1,0 +1,300 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>正也知识库 · 检索</title>
+<link rel="icon" type="image/svg+xml" href="__FAVICON__">
+<style>__CSS__</style>
+</head>
+<body data-nav="search">
+__NAV__
+<div class="wrap">
+
+<div id="login" class="card pad" style="max-width:440px;margin:6vh auto">
+  <h1 style="font-size:19px">登录</h1>
+  <p class="hint">用管理员发给你的令牌登录。只读令牌只能查，不能改。</p>
+  <div class="row" style="margin-top:.9rem">
+    <input class="grow" id="pwd" type="password" placeholder="粘贴你的 token" onkeydown="if(event.key==='Enter')doLogin()">
+    <button onclick="doLogin()">进入</button>
+    <button class="ghost" onclick="togglePwd()">显示</button>
+  </div>
+  <p class="err" id="loginerr" style="margin:.6rem 0 0"></p>
+</div>
+
+<div id="main" class="hide">
+  <div class="row" style="margin-bottom:.9rem">
+    <button class="ghost mini on" id="tabSearch">检索</button>
+    <button class="ghost mini" id="tabBrowse">浏览全库</button>
+    <span class="spacer"></span>
+    <span class="hint" id="recentWrap" style="margin:0">最近：
+      <span id="recent"></span>
+    </span>
+  </div>
+
+  <div class="card pad">
+    <div class="row">
+      <input class="grow" id="q" type="search" placeholder="功能名、业务场景、市场素材…（按 / 聚焦，Enter 搜索）" onkeydown="if(event.key==='Enter')doSearch()">
+      <button onclick="doSearch()">搜索</button>
+      <button class="ghost" onclick="switchTab('browse')">翻目录</button>
+    </div>
+    <p class="hint" id="tipLine">搜不到？切到「浏览全库」按系统翻，或换个说法（试试功能全名）。</p>
+  </div>
+
+  <div id="summary" class="hint" style="margin:1.1rem 0 .4rem"></div>
+  <div id="box" class="hide"></div>
+  <div id="treeBox" class="card pad hide" style="margin-top:1rem;padding:.6rem 1rem">
+    <div id="treeHint" class="hint" style="margin:0 0 .4rem">加载中…</div>
+    <div id="tree"></div>
+  </div>
+</div>
+</div>
+
+<dialog id="cardModal">
+  <div class="dlg-head"><span class="hint" style="margin:0">卡片详情</span>
+    <span><button class="ghost mini" id="btnWide">全屏</button>
+      <button class="xbtn" title="关闭" id="btnClose">×</button></span></div>
+  <div class="dlg-body" id="modalBody"></div>
+</dialog>
+<div id="toast"></div>
+
+<script>__COMMON_JS__</script>
+<script>
+const RECENT_KEY = 'kl_recent_q';
+let view = 'search';
+
+function togglePwd(){ const p=$('pwd'); p.type = (p.type==='password'?'text':'password'); }
+
+async function doLogin(){
+  const t = $('pwd').value.trim();
+  if(!t){ $('loginerr').textContent = '先粘贴你的 token'; return; }
+  try{
+    const d = await api('/search/api/login', {method:'POST', body: JSON.stringify({token:t})});
+    $('pwd').value = '';
+    $('login').classList.add('hide');
+    $('main').classList.remove('hide');
+    loadWho();
+    renderRecent();
+    const last = recent()[0];
+    if(last){ $('q').value = last; doSearch(); }
+  }catch(e){
+    $('loginerr').textContent = '登录失败：' + e.message + '（检查是否多粘了换行；用的是列表里的 MCP token 还是 admin token？）';
+  }
+}
+
+function recent(){
+  try{ return JSON.parse(localStorage.getItem(RECENT_KEY) || '[]'); }catch{ return []; }
+}
+function pushRecent(q){
+  const r = recent().filter(x => x !== q);
+  r.unshift(q);
+  localStorage.setItem(RECENT_KEY, JSON.stringify(r.slice(0, 6)));
+}
+function renderRecent(){
+  const r = recent();
+  $('recent').replaceChildren();
+  r.forEach(q => {
+    const b = el('button', {cls:'ghost mini', text:q});
+    b.addEventListener('click', () => { $('q').value = q; doSearch(); });
+    $('recent').appendChild(b);
+  });
+  $('recentWrap').classList.toggle('hide', !r.length);
+}
+
+async function doSearch(){
+  const q = $('q').value.trim();
+  if(!q) return;
+  pushRecent(q); renderRecent();
+  $('summary').textContent = '搜索中…';
+  $('box').classList.remove('hide');
+  $('box').replaceChildren(el('div',{cls:'skeleton'}), el('div',{cls:'skeleton'}), el('div',{cls:'skeleton'}));
+  try{
+    const d = await api('/search/api/query', {method:'POST', body: JSON.stringify({q})});
+    const hits = d.hits || [];
+    if(!hits.length){
+      $('summary').textContent = '';
+      $('box').replaceChildren(el('div',{cls:'card empty', text:'没命中。换个说法（直接输功能名），或切到「浏览全库」按系统翻。'}));
+      return;
+    }
+    $('summary').textContent = '共 ' + hits.length + ' 条结果（关键词：' + q + '）';
+    const grid = el('div');
+    grid.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fill,minmax(430px,1fr));gap:.8rem;align-items:start';
+    hits.forEach(h => {
+      const card = el('div', {cls:'card hit', 'data-goto': h.id});
+      card.title = '点击看详情';
+      card.appendChild(el('h3', {text: h.name || h.id}));
+      const meta = el('div', {cls:'meta'});
+      meta.appendChild(el('span', {cls:'badge type', text: h.type || ''}));
+      meta.appendChild(el('span', {text: h.path || h.id}));
+      meta.appendChild(el('span', {text: 'owner ' + (h.owner || '')}));
+      const idTag = el('span', {cls:'t', text: h.id, title: h.id});
+      idTag.style.opacity = '.65';
+      meta.appendChild(idTag);
+      if(h.versions && h.versions.length) meta.appendChild(el('span', {text:'版本 ' + h.versions.join('/')}));
+      card.appendChild(meta);
+      if(h.definition) card.appendChild(el('div', {cls:'def', text: String(h.definition).slice(0,240)}));
+      card.addEventListener('click', () => openCard(h.id, true));
+      grid.appendChild(card);
+    });
+    $('box').replaceChildren(grid);
+  }catch(e){
+    $('summary').textContent = '';
+    $('box').replaceChildren(el('div',{cls:'card empty', text:'搜索失败：' + e.message}));
+  }
+}
+
+/* ---------- 浏览全库 ---------- */
+let treeOpen = new Set();
+function fillTree(node, parent){
+  treeCache[node.id] = {name: node.name, type: node.type, owner: node.owner,
+                        parent: parent || null, children: (node.children || []).map(c => c.id)};
+  (node.children || []).forEach(c => fillTree(c, node.id));
+}
+async function loadTree(){
+  try{
+    const d = await api('/search/api/tree');
+    treeCache = {};
+    d.roots.forEach(fillTree);
+    $('treeHint').textContent = '共 ' + d.total + ' 张卡 · 点 ▸ 展开，点名字看详情';
+    $('tree').replaceChildren();
+    d.roots.forEach(r => $('tree').appendChild(treeNode(r.id, 0)));
+  }catch(e){ $('treeHint').textContent = '加载失败：' + e.message; }
+}
+function treeNode(id){
+  const d = treeCache[id] || {};
+  const kids = d.children || [];
+  const open = treeOpen.has(id);
+  const row = el('div', {cls:'tree-row'});
+  const tw = el('span', {cls:'tw', text: kids.length ? (open ? '▾' : '▸') : '·'});
+  tw.addEventListener('click', () => {
+    if(treeOpen.has(id)) treeOpen.delete(id); else treeOpen.add(id);
+    drawTree();
+  });
+  row.appendChild(tw);
+  const b = el('b', {text: d.name || id, title: id});
+  b.addEventListener('click', () => openCard(id, true));
+  row.appendChild(b);
+  row.appendChild(el('span', {cls:'t', text: (d.type||'') + (d.owner ? ' · ' + d.owner : '')}));
+  const node = el('div', {cls:'tree-node'});
+  node.appendChild(row);
+  if(open && kids.length){
+    const box = el('div');
+    kids.forEach(c => box.appendChild(treeNode(c)));
+    node.appendChild(box);
+  }
+  return node;
+}
+let treeCache = {};
+
+function drawTree(){
+  const box = $('tree');
+  const roots = Object.keys(treeCache).filter(id => !(treeCache[id].parent));
+  box.replaceChildren();
+  roots.forEach(id => box.appendChild(treeNode(id, 0)));
+}
+function switchTab(t){
+  view = t;
+  $('tabSearch').className = 'ghost mini' + (t==='search' ? ' on' : '');
+  $('tabBrowse').className = 'ghost mini' + (t==='browse' ? ' on' : '');
+  $('box').classList.toggle('hide', t!=='search');
+  $('summary').classList.toggle('hide', t!=='search');
+  $('treeBox').classList.toggle('hide', t!=='browse');
+  if(t==='browse' && !Object.keys(treeCache).length) loadTree();
+}
+
+/* ---------- 卡片详情 ---------- */
+async function openCard(id, modal){
+  const body = $('modalBody');
+  body.replaceChildren(el('div',{cls:'skeleton'}), el('div',{cls:'skeleton'}), el('div',{cls:'skeleton'}));
+  $('cardModal').showModal();
+  try{
+    const d = await api('/search/api/card?id=' + encodeURIComponent(id));
+    const c = d.card;
+    body.replaceChildren();
+    body.appendChild(el('h3', {text: c.name}));
+    const meta = el('div', {cls:'hint'});
+    meta.appendChild(el('span', {cls:'badge type', text: c.type||''}));
+    meta.appendChild(el('span', {text:' ' + c.id + ' · owner ' + (c.owner||'') + ' · ' + (c.block||'') + ' · ' + (c.status||'')}));
+    body.appendChild(meta);
+    if(c.definition) body.appendChild(el('div', {cls:'defbox', text: c.definition}));
+    const dl = el('dl', {cls:'kv'});
+    function kv(k, v){ dl.appendChild(el('dt', {text:k})); dl.appendChild(el('dd', {}, [v])); }
+    kv('来源', el('span', {text: (c.sources||[]).map(x => x.doc||'').join('、') || '—'}));
+    if(d.parent){
+      const a = el('a', {text: d.parent.name});
+      a.addEventListener('click', e => { e.preventDefault(); openCard(d.parent.id, true); });
+      kv('上级', a);
+    } else kv('上级', el('span', {text:'—'}));
+    const kidsBox = el('span');
+    const kids = d.children || [];
+    if(kids.length){
+      kids.forEach((x,i) => {
+        if(i) kidsBox.appendChild(el('span', {text:'、'}));
+        const a = el('a', {text: x.name});
+        a.addEventListener('click', e => { e.preventDefault(); openCard(x.id, true); });
+        kidsBox.appendChild(a);
+      });
+    } else kidsBox.textContent = '无';
+    kv('下级', kidsBox);
+    body.appendChild(dl);
+    fillRaw(body, c);
+  }catch(e){
+    body.replaceChildren(el('div', {cls:'empty', text:'读不了：' + e.message}));
+  }
+}
+function fillRaw(container, c){
+  if(!c.raw_preview && !c.raw_note) return;
+  const box = el('div', {cls:'rawbox'});
+  const fromCard = c.raw_from === 'card';
+  box.appendChild(el('div', {cls:'rawhead', text: fromCard
+    ? '原文（卡片内嵌 · 无独立源文件）'
+    : '原文（源文件：' + (c.src||'') + '）'}));
+  if(c.raw_preview){
+    const content = el('div', {cls:'rawcontent'});
+    putHtml(content, c.raw_preview);
+    box.appendChild(content);
+    const row = el('div', {cls:'row'});
+    row.style.padding = '0 .7rem .6rem';
+    const btn = fromCard ? null : el('button', {cls:'ghost mini', text:'展开全文'});
+    if(btn) btn.addEventListener('click', async () => {
+      try{
+        const rr = await api('/search/api/raw?path=' + encodeURIComponent(c.src||''));
+        putHtml(content, rr.html || '');
+        btn.remove();
+      }catch(e){ content.textContent = '读不了原文：' + e.message; }
+    });
+    const dl = el('a', {cls:'ghost mini', text:'下载原件',
+      href:'/search/api/raw?path=' + encodeURIComponent(c.src||'') + '&download=1'});
+    dl.setAttribute('target','_blank'); dl.setAttribute('rel','noopener');
+    dl.style.textDecoration='none';
+    const cp = el('button', {cls:'ghost mini', text:'复制卡 id'});
+    cp.addEventListener('click', () => copyText(c.id, ' 卡 id'));
+    if(btn) row.appendChild(btn);
+    row.appendChild(dl); row.appendChild(cp);
+    box.appendChild(row);
+  }else{
+    box.appendChild(el('p', {cls:'hint', text: c.raw_note}));
+  }
+  container.appendChild(box);
+}
+
+/* 快捷键：/ 聚焦搜索 */
+document.addEventListener('keydown', e => {
+  if(e.key === '/' && !/^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName)){
+    e.preventDefault();
+    const q = $('q'); if(q) q.focus();
+  }
+});
+$('tabSearch').addEventListener('click', () => switchTab('search'));
+$('tabBrowse').addEventListener('click', () => switchTab('browse'));
+$('btnClose').addEventListener('click', () => $('cardModal').close());
+$('btnWide').addEventListener('click', function(){
+  const d = $('cardModal');
+  d.classList.toggle('wide');
+  d.style.maxWidth = d.classList.contains('wide') ? '1180px' : '760px';
+  this.textContent = d.classList.contains('wide') ? '收窄' : '全屏';
+});
+restoreSession().then(d => { if(d){ renderRecent(); } });
+</script>
+</body>
+</html>

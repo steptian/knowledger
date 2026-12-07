@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>正也知识库 · 令牌管理</title>
+<link rel="icon" type="image/svg+xml" href="__FAVICON__">
+<style>__CSS__</style>
+</head>
+<body data-nav="admin">
+__NAV__
+<div class="wrap">
+
+<div id="login" class="card pad" style="max-width:440px;margin:6vh auto">
+  <h1 style="font-size:19px">管理员登录</h1>
+  <p class="hint">admin token 在服务器 <code>/data/knowledger/admin_token</code>；本机副本 <code>~/.pi/agent/knowledger-admin.token</code></p>
+  <div class="row" style="margin-top:.9rem">
+    <input class="grow" id="pwd" type="password" placeholder="粘贴 admin token" onkeydown="if(event.key==='Enter')doLogin()">
+    <button onclick="doLogin()">进入</button>
+    <button class="ghost" onclick="togglePwd()">显示</button>
+  </div>
+  <p class="err" id="loginerr" style="margin:.6rem 0 0"></p>
+</div>
+
+<div id="main" class="hide">
+  <div class="card pad">
+    <div class="row" style="justify-content:space-between">
+      <div>
+        <b>访问令牌</b>
+        <span class="hint" style="margin:0">签发后把「复制 MCP 配置」发给对方；一人一枚，可随时撤销。</span>
+      </div>
+      <div class="row">
+        <span class="chip" id="countChip"></span>
+        <button class="ghost mini" id="btnReveal" type="button">显示明文</button>
+      </div>
+    </div>
+  </div>
+
+  <h2>签发新令牌</h2>
+  <div class="card pad">
+    <div class="row">
+      <input class="grow" id="name" placeholder="持有人名字（如 张三）" onkeydown="if(event.key==='Enter')create()">
+      <select id="role">
+        <option value="readonly">只读 · 只能查</option>
+        <option value="full">全权 · 能改（改动会回流 codeup）</option>
+      </select>
+      <button onclick="create()">签发</button>
+    </div>
+    <p class="hint">只读令牌足够绝大多数同事；全权给能审内容的人，且须知会谁拿的。</p>
+    <div id="newtok" class="card hide" style="margin:.8rem 0 0;background:var(--accent-soft);border-color:#F0DCB6"></div>
+  </div>
+
+  <h2>现有令牌</h2>
+  <div class="row" style="margin-bottom:.6rem">
+    <input class="grow" id="filter" type="search" placeholder="按名字或角色过滤…" oninput="renderRows()">
+    <select id="filterRole" onchange="renderRows()">
+      <option value="">全部角色</option>
+      <option value="readonly">只读</option>
+      <option value="full">全权</option>
+    </select>
+  </div>
+  <table><thead><tr><th>名字</th><th>角色</th><th>令牌</th><th>签发时间</th><th></th></tr></thead>
+  <tbody id="rows"></tbody></table>
+  <div id="empty" class="card empty hide" style="margin-top:.8rem">还没有令牌 —— 上面签发一枚。</div>
+
+  <h2>安装文本模板</h2>
+  <pre id="tpl"></pre>
+</div>
+</div>
+<div id="toast"></div>
+
+<script>__COMMON_JS__</script>
+<script>
+let TOKENS = [];
+let REVEAL = false;
+
+function togglePwd(){ const p=$('pwd'); p.type = (p.type==='password'?'text':'password'); }
+
+async function doLogin(){
+  const t = $('pwd').value.trim();
+  if(!t){ $('loginerr').textContent = '先粘贴 admin token'; return; }
+  try{
+    await api('/admin/api/login', {method:'POST', body: JSON.stringify({token:t})});
+    $('pwd').value = '';
+    $('login').classList.add('hide');
+    $('main').classList.remove('hide');
+    loadWho();
+    load();
+  }catch(e){
+    $('loginerr').textContent = '登录失败：' + e.message + '（检查是否多粘了换行；要用 admin token，不是列表里的 MCP token）';
+  }
+}
+
+async function load(){
+  try{
+    const d = await api('/admin/api/tokens');
+    TOKENS = d.tokens || [];
+    $('tpl').textContent = d.template || '';
+    renderRows();
+  }catch(e){ toast('加载失败：' + e.message); }
+}
+
+function renderRows(){
+  const kw = $('filter').value.trim().toLowerCase();
+  const role = $('filterRole').value;
+  const list = TOKENS.filter(t =>
+    (!role || t.role === role) &&
+    (!kw || (t.name||'').toLowerCase().includes(kw) || t.role.includes(kw)));
+  $('countChip').textContent = list.length + ' / ' + TOKENS.length + ' 枚';
+  $('empty').classList.toggle('hide', list.length > 0);
+  const tb = $('rows');
+  tb.replaceChildren();
+  list.forEach(t => {
+    const tr = el('tr');
+    tr.appendChild(el('td', {}, [el('b', {text: t.name || '（未命名）'})]));
+    const roleTd = el('td');
+    roleTd.appendChild(el('span', {cls:'badge ' + t.role, text: t.role === 'full' ? '全权' : '只读'}));
+    tr.appendChild(roleTd);
+    const tokTd = el('td');
+    tokTd.appendChild(el('code', {text: REVEAL ? (t.token || '') : t.token}));
+    tr.appendChild(tokTd);
+    tr.appendChild(el('td', {cls:'muted', text: t.created}));
+    const act = el('td');
+    act.style.whiteSpace = 'nowrap';
+    const b1 = el('button', {cls:'ghost mini', text:'复制 token'});
+    b1.addEventListener('click', () => copyToken(t.token));
+    const b2 = el('button', {cls:'mini', text:'复制 MCP 配置'});
+    b2.addEventListener('click', () => copyCfg(t.token));
+    const b3 = el('button', {cls:'danger mini', text:'撤销'});
+    b3.addEventListener('click', () => revoke(t));
+    act.appendChild(b1); act.appendChild(b2); act.appendChild(b3);
+    tr.appendChild(act);
+    tb.appendChild(tr);
+  });
+}
+
+async function copyToken(shown){
+  try{
+    const d = await api('/admin/api/tokens/' + encodeURIComponent(shown));
+    await copyText(d.token, ' token');
+  }catch(e){ toast('复制失败：' + e.message); }
+}
+async function copyCfg(shown){
+  try{
+    const d = await api('/admin/api/tokens/' + encodeURIComponent(shown));
+    await copyText(d.config, ' MCP 配置');
+  }catch(e){ toast('复制失败：' + e.message); }
+}
+async function revoke(t){
+  if(!confirm('撤销「' + (t.name||'') + '」的令牌？\n\n撤销后对方的客户端立刻连不上（401），无法恢复（要重新签发一枚）。')) return;
+  try{
+    await api('/admin/api/tokens/' + encodeURIComponent(t.token), {method:'DELETE'});
+    toast('已撤销');
+    load();
+  }catch(e){ toast('撤销失败：' + e.message); }
+}
+async function create(){
+  const name = $('name').value.trim();
+  if(!name){ toast('先填持有人名字'); return; }
+  try{
+    const d = await api('/admin/api/tokens', {method:'POST', body: JSON.stringify({name:name, role:$('role').value})});
+    const box = $('newtok');
+    box.classList.remove('hide');
+    box.replaceChildren();
+    box.appendChild(el('div', {}, [el('b', {text:'已签发：' + d.name + '（' + (d.role==='full'?'全权':'只读') + '）'})]));
+    box.appendChild(el('code', {text: d.token}));
+    const row = el('div', {cls:'row'});
+    row.style.marginTop = '.5rem';
+    const b1 = el('button', {cls:'ghost mini', text:'复制 token'});
+    b1.addEventListener('click', () => copyText(d.token, ' token'));
+    const b2 = el('button', {cls:'mini', text:'复制 MCP 配置'});
+    b2.addEventListener('click', () => copyText(d.config, ' MCP 配置'));
+    row.appendChild(b1); row.appendChild(b2);
+    box.appendChild(row);
+    $('name').value = '';
+    load();
+    toast('已签发');
+  }catch(e){ toast('签发失败：' + e.message); }
+}
+
+$('btnReveal').addEventListener('click', function(){
+  REVEAL = !REVEAL;
+  this.textContent = REVEAL ? '隐藏明文' : '显示明文';
+  renderRows();
+});
+restoreSession().then(d => { if(d){ load(); } });
+</script>
+</body>
+</html>

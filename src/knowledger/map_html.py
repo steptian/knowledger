@@ -12,7 +12,8 @@ from pathlib import Path
 
 from .config import Config
 
-TEMPLATE = Path(__file__).parent / "templates" / "map.html"
+TPL = Path(__file__).parent / "templates"
+TEMPLATE = TPL / "map.html"
 DEF_MAX = 600
 
 
@@ -47,6 +48,11 @@ def write_html(cfg: Config, onto: dict | None = None) -> Path:
     html = TEMPLATE.read_text(encoding="utf-8")
     html = html.replace("__NAME__", cfg.name)
     html = html.replace("__COUNT__", str(len(ont.get("entities", []))))
+    from .remote import favicon_data_uri
+    html = html.replace("__CSS__", (TPL / "base.css").read_text(encoding="utf-8"))
+    html = html.replace("__NAV__", (TPL / "nav.html").read_text(encoding="utf-8"))
+    html = html.replace("__COMMON_JS__", (TPL / "common.js").read_text(encoding="utf-8"))
+    html = html.replace("__FAVICON__", favicon_data_uri())
     # "</" inside a <script> block would close the script; escape it for the JSON payload
     html = html.replace("__DATA__", data.replace("</", "<\\/"))
     out = cfg.build / "map.html"

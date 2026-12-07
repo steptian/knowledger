@@ -95,6 +95,7 @@ def test_role_gate_rejects_unknown_token(tmp_path):
 
 def _js_of(html: str) -> str:
     import re
+
     return "\n".join(re.findall(r"<script>(.*?)</script>", html, re.S))
 
 
@@ -105,39 +106,19 @@ def test_all_pages_js_have_no_syntax_error(tmp_path):
 
     if not shutil.which("node"):
         import pytest
+
         pytest.skip("没装 node，跳过 JS 语法检查")
-    from knowledger import remote
+    tpl = Path(__file__).resolve().parents[1] / "src" / "knowledger" / "templates"
     pages = {
-        "admin": _js_of(remote.ADMIN_HTML),
-        "search": _js_of(remote.SEARCH_HTML),
-        "map": _js_of((Path(__file__).resolve().parents[1] / "src" / "knowledger"
-                       / "templates" / "map.html").read_text(encoding="utf-8")),
+        name: _js_of((tpl / name).read_text(encoding="utf-8"))
+        for name in ("admin.html", "search.html", "map.html")
     }
+    pages["common"] = _js_of((tpl / "common.js").read_text(encoding="utf-8"))
     for name, js in pages.items():
         f = tmp_path / f"{name}.js"
         f.write_text(js, encoding="utf-8")
         r = subprocess.run(["node", "--check", str(f)], capture_output=True, text=True)
         assert r.returncode == 0, f"{name}.js 语法错：{r.stderr[:400]}"
-
-
-def test_admin_page_js_has_no_syntax_error(tmp_path):
-    """管理页 JS 语法错 → 整个脚本不执行 → 点任何按钮都没反应（2026-12-07 踩过）。"""
-    import re
-    import shutil
-    import subprocess
-
-    if not shutil.which("node"):
-        import pytest
-
-        pytest.skip("没装 node，跳过 JS 语法检查")
-    from knowledger.remote import ADMIN_HTML
-
-    m = re.search(r"<script>(.*?)</script>", ADMIN_HTML, re.S)
-    assert m, "页面里没有 <script>"
-    js = tmp_path / "admin.js"
-    js.write_text(m.group(1), encoding="utf-8")
-    r = subprocess.run(["node", "--check", str(js)], capture_output=True, text=True)
-    assert r.returncode == 0, r.stderr
 
 
 def test_admin_detail_accepts_truncated_token(tmp_path):
@@ -281,14 +262,18 @@ def test_admin_session_also_opens_search(tmp_path):
     from starlette.testclient import TestClient
 
     from knowledger.remote import admin_app
+
     store = _store(tmp_path)
     kb = tmp_path / "kb"
     (kb / "build").mkdir(parents=True)
     (kb / "build" / "ontology.json").write_text(
-        '{"rewrite":{},"edges":[],"entities":[]}', encoding="utf-8")
+        '{"rewrite":{},"edges":[],"entities":[]}', encoding="utf-8"
+    )
     client = TestClient(admin_app(store, "adm-secret", kb_root=str(kb)))
 
-    assert client.post("/admin/api/login", json={"token": "adm-secret"}).status_code == 200
+    assert (
+        client.post("/admin/api/login", json={"token": "adm-secret"}).status_code == 200
+    )
     # 管理端 cookie 直接可用于检索端
     me = client.get("/search/api/me")
     assert me.status_code == 200, me.text

@@ -4,129 +4,87 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>__NAME__ · 结构图</title>
+<link rel="icon" type="image/svg+xml" href="__FAVICON__">
+<style>__CSS__</style>
 <style>
-:root{
-  --bg:#FAF8F4; --surface:#FFF; --ink:#23201C; --muted:#7A726A; --line:#E7E0D4;
-  --accent:#E8A33D; --accent-soft:#FBEED8; --radius:12px;
-}
-*{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--ink);
-  font:15px/1.65 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;-webkit-font-smoothing:antialiased}
-.wrap{max-width:1600px;margin:0 auto;padding:1.4rem 1.5rem 3rem}
-header.top{display:flex;align-items:flex-end;justify-content:space-between;gap:1rem;flex-wrap:wrap;margin-bottom:.9rem}
-h1{font-size:22px;margin:0}
-.sub{color:var(--muted);font-size:13px;margin:.3rem 0 0}
-.tabs{display:flex;gap:.5rem;align-items:center}
-button{font:inherit;font-weight:600;color:var(--ink);background:var(--accent);border:1px solid transparent;
-  border-radius:10px;padding:.45rem .9rem;cursor:pointer}
-button.ghost{background:var(--surface);border-color:var(--line);font-weight:500}
-button.ghost.on{background:var(--accent-soft);border-color:var(--accent)}
-button.mini{font-size:12.5px;padding:.28rem .6rem;border-radius:8px}
-.crumb{display:flex;gap:.35rem;align-items:center;flex-wrap:wrap;color:var(--muted);font-size:13px;margin:.4rem 0 .7rem}
-.crumb a{color:#9A5F0C;cursor:pointer;text-decoration:underline;text-underline-offset:3px}
-.card{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);box-shadow:0 1px 2px rgba(35,32,28,.04)}
-.stage{position:relative;padding:.4rem;display:flex;justify-content:center}
-#sun{width:100%;height:auto;aspect-ratio:1/1;max-height:82vh;display:block}
+#sun{width:100%;height:auto;aspect-ratio:1/1;max-height:80vh;display:block}
 #sun path{cursor:pointer;transition:opacity .12s}
-#sun path:hover{opacity:.8}
-#tree{display:none;padding:.8rem 1rem;max-height:70vh;overflow:auto}
-.tree-node{margin-left:.9rem;border-left:1px solid var(--line);padding-left:.55rem}
-.tree-row{display:flex;gap:.45rem;align-items:baseline;padding:.16rem 0;flex-wrap:wrap}
-.tree-row .tw{color:var(--muted);font-size:13px;cursor:pointer;user-select:none;width:1em;display:inline-block}
-.tree-row b{font-weight:600;cursor:pointer}
-.tree-row b:hover{color:#9A5F0C}
-.tree-row .t{color:var(--muted);font-size:12px}
-.legend{display:flex;gap:.9rem;flex-wrap:wrap;color:var(--muted);font-size:12.5px;padding:.5rem .6rem 0}
-.legend i{width:10px;height:10px;border-radius:3px;display:inline-block;margin-right:.3rem;vertical-align:-1px}
-.hint{color:var(--muted);font-size:12.5px}
-a{color:#9A5F0C;text-decoration:underline;text-underline-offset:3px}
-/* 右侧抽屉：点条目才出来，图就能占满整行 → 旭日更大 */
-#scrim{position:fixed;inset:0;background:rgba(35,32,28,.28);display:none;z-index:8}
+#sun path:hover{opacity:.78}
+.stage{display:flex;justify-content:center;padding:.4rem}
+#tree{display:none;padding:.8rem 1rem;max-height:68vh;overflow:auto}
+.legendbar{display:flex;gap:.9rem;flex-wrap:wrap;color:var(--muted);font-size:12.5px;padding:.55rem .8rem 0;align-items:center}
+.legendbar .sw{display:inline-flex;align-items:center;gap:.3rem;cursor:pointer;opacity:.35;transition:opacity .15s}
+.legendbar .sw.on{opacity:1}
+.legendbar i{width:11px;height:11px;border-radius:3px;display:inline-block}
+#scrim{position:fixed;inset:0;background:rgba(35,32,28,.28);display:none;z-index:30}
 #drawer{position:fixed;top:0;right:0;height:100%;width:min(700px,96vw);background:var(--surface);
-  border-left:1px solid var(--line);box-shadow:-12px 0 40px rgba(35,32,28,.16);z-index:9;
+  border-left:1px solid var(--line);box-shadow:-12px 0 40px rgba(35,32,28,.16);z-index:31;
   display:none;flex-direction:column}
-#drawer.wide{width:min(1240px,98vw)}
 #drawer.open{display:flex}
+#drawer.wide{width:min(1240px,98vw)}
 #drawerHead{display:flex;align-items:center;justify-content:space-between;gap:1rem;
-  padding:.8rem 1rem;border-bottom:1px solid var(--line);background:#FBF8F2}
+  padding:.7rem 1rem;border-bottom:1px solid var(--line);background:#FBF8F2}
 #drawerBody{padding:1rem 1.1rem 2rem;overflow:auto;flex:1}
-.xbtn{border:none;background:transparent;font-size:19px;line-height:1;padding:.1rem .45rem;color:var(--muted);border-radius:7px}
-.xbtn:hover{background:#F1EDE5;color:var(--ink)}
-.side h3{margin:0 0 .2rem;font-size:18px}
-.kv{display:grid;grid-template-columns:72px 1fr;gap:.3rem .7rem;font-size:13px;margin:.7rem 0 0;padding-top:.6rem;border-top:1px solid var(--line)}
-.kv dt{color:var(--muted)} .kv dd{margin:0;white-space:pre-wrap}
-.defbox{white-space:pre-wrap;background:#F8F5EF;border:1px solid var(--line);border-radius:10px;padding:.6rem .7rem;margin:.6rem 0 0;font-size:13px;max-height:240px;overflow:auto}
-.rawbox{margin:.6rem 0 0;border:1px solid var(--line);border-radius:10px;background:#FBF9F5;overflow:hidden}
-.rawhead{padding:.45rem .7rem;font-size:12.5px;color:var(--muted);border-bottom:1px solid var(--line);
-  background:#F4F1EA;word-break:break-all}
-.rawcontent{padding:.55rem .7rem;max-height:340px;overflow:auto}
-.rawcontent table{border-collapse:collapse;width:100%;font-size:12.5px;margin:.45rem 0}
-.rawcontent th,.rawcontent td{border:1px solid var(--line);padding:.3rem .45rem;text-align:left;vertical-align:top}
-.rawcontent th{background:#F4F1EA;color:var(--muted);font-weight:600}
-.rawcontent pre{background:#F1EEE8;border:1px solid var(--line);border-radius:8px;padding:.5rem .6rem;overflow:auto;font-size:12px;line-height:1.5}
-.rawcontent code{background:#F1EEE8;padding:.05rem .3rem;border-radius:4px;font-size:12px}
-.rawcontent pre code{background:transparent;padding:0}
-.rawcontent h1,.rawcontent h2,.rawcontent h3,.rawcontent h4{margin:.7rem 0 .3rem;font-size:14px}
-.rawcontent p{margin:.3rem 0}
-.rawcontent ul,.rawcontent ol{margin:.3rem 0 .4rem 1.1rem;padding:0}
-.badge{display:inline-block;padding:.1rem .45rem;border-radius:999px;font-size:11.5px;background:var(--accent-soft);color:#8A5D12;border:1px solid #F0DCB6}
 .tip{position:fixed;pointer-events:none;background:rgba(35,32,28,.94);color:#F7F4EF;padding:.35rem .55rem;
-  border-radius:7px;font-size:12.5px;display:none;white-space:nowrap;z-index:10}
+  border-radius:7px;font-size:12.5px;display:none;white-space:nowrap;z-index:40}
+.crumb{display:flex;gap:.35rem;align-items:center;flex-wrap:wrap;color:var(--muted);font-size:13px;margin:.2rem 0 .7rem}
+.crumb a{color:#9A5F0C;cursor:pointer;text-decoration:underline;text-underline-offset:3px}
 </style>
 </head>
-<body>
+<body data-nav="map">
+__NAV__
 <div class="wrap">
-<header class="top">
-  <div>
-    <h1>__NAME__ · 结构图</h1>
-    <p class="sub">__COUNT__ 张卡的层级结构 · 点扇区持续下钻，点任意条目看详情与原文</p>
-  </div>
-  <div class="tabs">
-    <button class="ghost on" id="tabSun" type="button">旭日图</button>
-    <button class="ghost" id="tabTree" type="button">树形</button>
+  <div class="row" style="margin-bottom:.6rem">
+    <div>
+      <h1 style="font-size:20px">结构图</h1>
+      <p class="sub">__COUNT__ 张卡的层级结构 · 点扇区逐层下钻，点名字看详情与原文</p>
+    </div>
+    <span class="spacer"></span>
+    <button class="ghost mini" id="tabSun" type="button">旭日图</button>
+    <button class="ghost mini" id="tabTree" type="button">树形</button>
     <button class="ghost mini" id="btnExpand" type="button">展开全部</button>
     <button class="ghost mini" id="btnCollapse" type="button">收起</button>
   </div>
-</header>
 
-<div class="crumb" id="crumb"></div>
+  <div class="crumb" id="crumb"></div>
 
-<div class="card stage">
-  <svg id="sun"></svg>
-  <div id="tree"></div>
-  <div class="legend" id="legend"></div>
-  <div class="legend" style="border-top:1px solid var(--line);padding-top:.5rem">
-    <span>环层：由内向外＝层级递进（根 → 子 → 孙…）</span>
-    <span>扇区面积＝卡片数 · 点扇区进入其子树 · 点中心返回</span>
-    <span id="others"></span>
+  <div class="card stage">
+    <svg id="sun"></svg>
+    <div id="tree"></div>
+    <div class="legendbar" id="legend"></div>
+    <div class="legendbar" style="border-top:1px solid var(--line);margin:0 .4rem;padding-bottom:.5rem">
+      <span>环层由内向外＝层级递进（根 → 子 → 孙…）</span>
+      <span>扇区面积＝卡片数</span>
+      <span>点扇区进入其子树 · 点名字看详情 · Esc 返回上一层</span>
+      <span id="others"></span>
+    </div>
   </div>
-</div>
 </div>
 
 <div id="scrim"></div>
 <aside id="drawer">
   <div id="drawerHead"><span class="hint" style="margin:0">卡片详情</span>
-    <span>
-      <button class="ghost mini" id="btnWide">全屏</button>
-      <button class="xbtn" title="关闭" id="btnClose">×</button>
-    </span></div>
+    <span><button class="ghost mini" id="btnWide">全屏</button>
+      <button class="xbtn" title="关闭" id="btnClose">×</button></span></div>
   <div id="drawerBody"></div>
 </aside>
 <div class="tip" id="tip"></div>
+<div id="toast"></div>
 
 <script id="data" type="application/json">__DATA__</script>
+<script>__COMMON_JS__</script>
 <script>
 const DATA = JSON.parse(document.getElementById('data').textContent);
 const BY = Object.fromEntries(DATA.nodes.map(n => [n.id, n]));
 const TYPES = ['BigFeature','SubFeature','Scenario','Doc','Article','CustomerCase','Competitor'];
 const COLOR = {BigFeature:'#E8A33D',SubFeature:'#F0C98A',Scenario:'#D9B36A',Doc:'#B9C7D6',
                Article:'#C6B7E0',CustomerCase:'#9FC9B5',Competitor:'#E0A0A0'};
-const SVGNS = 'http://www.w3.org/2000/svg';
-const MAXDEPTH = 4;          // 最多画几层
-const BIG = 3;               // 总览里算「大系统」的门槛（≥3 张卡）
+const MAXDEPTH = 4;
+const BIG = 3;
 let view = 'sun';
-let path = [];               // 下钻路径（节点 id 链）
+let path = [];
 let treeOpen = new Set();
+let filterTypes = new Set(TYPES);
 
 const kids = new Map();
 const parent = new Map();
@@ -153,25 +111,6 @@ const bigRoots = allRoots.filter(id => size(id) >= BIG);
 const smallRoots = allRoots.filter(id => size(id) < BIG);
 const smallCount = smallRoots.reduce((a,b)=> a + size(b), 0);
 
-function el(tag, opts, kids){
-  const n = document.createElement(tag);
-  if(opts) Object.keys(opts).forEach(k => {
-    if(k === 'text') n.textContent = opts[k];
-    else if(k === 'cls') n.className = opts[k];
-    else if(k === 'onclick') n.addEventListener('click', opts[k]);
-    else n.setAttribute(k, opts[k]);
-  });
-  (kids||[]).forEach(c => n.appendChild(c));
-  return n;
-}
-function svgEl(tag, attrs, text){
-  const n = document.createElementNS(SVGNS, tag);
-  Object.keys(attrs||{}).forEach(k => n.setAttribute(k, attrs[k]));
-  if(text !== undefined) n.textContent = text;
-  return n;
-}
-
-// ---------- 旭日：多层环，可持续下钻 ----------
 function layout(){
   const current = path.length ? [path[path.length-1]] : bigRoots;
   const total = current.reduce((a,id)=> a + size(id), 0) || 1;
@@ -204,9 +143,9 @@ function shade(hex, amt){
   return 'rgb('+r+','+g+','+b+')';
 }
 function drawSun(){
-  const svg = document.getElementById('sun');
+  const svg = $('sun');
   const W = svg.clientWidth || 900;
-  const H = Math.min(W, Math.round(window.innerHeight * 0.82));
+  const H = Math.min(W, Math.round(window.innerHeight * 0.8));
   svg.setAttribute('viewBox', '0 0 '+W+' '+H);
   const cx = W/2, cy = H/2, R = Math.min(W,H)/2 - 16;
   svg.replaceChildren();
@@ -214,6 +153,7 @@ function drawSun(){
   const r0 = R*0.22, rMax = R*0.96;
   const step = (rMax - r0)/Math.max(MAXDEPTH-1, 1);
   nodes.forEach(n => {
+    if(!filterTypes.has(n.type)) return;
     const ri = r0 + n.depth*step, ro = ri + step*0.92;
     const base = COLOR[n.type] || '#ccc';
     const fill = n.depth === 0 ? base : shade(base, Math.min(0.55, 0.22 + n.depth*0.16));
@@ -221,12 +161,11 @@ function drawSun(){
       'data-id': n.id, 'data-name': n.name||'', 'data-type': n.type||'', 'data-cnt': n.cnt});
     p.addEventListener('mousemove', e => showTip(e, p));
     p.addEventListener('mouseleave', hideTip);
-    p.addEventListener('click', e => {
+    p.addEventListener('click', () => {
       if(n.depth === 0){ path.push(n.id); drawSun(); drawCrumb(); }
       else { openCard(n.id); }
     });
     svg.appendChild(p);
-    // 标签：扇区够宽才写
     const span = n.a1 - n.a0;
     if(span > 0.075 && n.depth <= 1){
       const mid = (n.a0+n.a1)/2, rr = (ri+ro)/2;
@@ -245,15 +184,15 @@ function drawSun(){
   svg.appendChild(svgEl('text', {x: cx, y: cy+16, 'text-anchor':'middle', fill:'#C9C0B4', 'font-size':12}, total + ' 张'));
 }
 function showTip(e, p){
-  const tip = document.getElementById('tip');
+  const tip = $('tip');
   tip.textContent = p.getAttribute('data-name') + ' · ' + p.getAttribute('data-type') + ' · ' + p.getAttribute('data-cnt') + ' 张';
   tip.style.display = 'block';
   tip.style.left = (e.clientX + 14) + 'px';
   tip.style.top = (e.clientY - 36) + 'px';
 }
-function hideTip(){ document.getElementById('tip').style.display = 'none'; }
+function hideTip(){ $('tip').style.display = 'none'; }
 function drawCrumb(){
-  const c = document.getElementById('crumb');
+  const c = $('crumb');
   c.replaceChildren();
   c.appendChild(el('a', {text:'全库', onclick: () => { path = []; drawSun(); drawCrumb(); }}));
   path.forEach((id, i) => {
@@ -261,16 +200,16 @@ function drawCrumb(){
     c.appendChild(el('a', {text: BY[id].name, onclick: () => { path = path.slice(0, i+1); drawSun(); drawCrumb(); }}));
   });
 }
-
-// ---------- 树 ----------
 function treeNode(id){
   const n = BY[id];
   const ch = childrenOf(id);
   const open = treeOpen.has(id);
   const row = el('div', {cls:'tree-row'});
-  row.appendChild(el('span', {cls:'tw', text: ch.length ? (open ? '▾' : '▸') : '·', onclick: () => toggle(id)}));
-  row.appendChild(el('b', {text: n.name, onclick: () => openCard(id)}));
-  row.appendChild(el('span', {cls:'t', text: (n.type||'') + ' · ' + n.id + ' · ' + (n.owner||'')}));
+  row.appendChild(el('span', {cls:'tw', text: ch.length ? (open ? '▾' : '▸') : '·', onclick: () => { toggle(id); }}));
+  const b = el('b', {text: n.name, title: id});
+  b.addEventListener('click', () => openCard(id));
+  row.appendChild(b);
+  row.appendChild(el('span', {cls:'t', text: (n.type||'') + (n.owner ? ' · ' + n.owner : '')}));
   const node = el('div', {cls:'tree-node'});
   node.appendChild(row);
   if(open && ch.length){
@@ -285,133 +224,135 @@ function toggle(id){
   drawTree();
 }
 function drawTree(){
-  const box = document.getElementById('tree');
+  const box = $('tree');
   if(!treeOpen.size) allRoots.forEach(r => treeOpen.add(r));
   box.replaceChildren();
   allRoots.forEach(r => box.appendChild(treeNode(r)));
 }
-
-// ---------- 详情抽屉（与检索页一致：定义 + 原文 + 原文全文） ----------
 function openDrawer(){
-  document.getElementById('drawer').classList.add('open');
-  document.getElementById('scrim').style.display = 'block';
+  $('drawer').classList.add('open');
+  $('scrim').style.display = 'block';
 }
 function closeDrawer(){
-  document.getElementById('drawer').classList.remove('open');
-  document.getElementById('scrim').style.display = 'none';
-}
-function putHtml(target, html){
-  const doc = new DOMParser().parseFromString(html, 'text/html');
-  target.replaceChildren(...doc.body.childNodes);
+  $('drawer').classList.remove('open');
+  $('scrim').style.display = 'none';
 }
 async function openCard(id){
-  const body = document.getElementById('drawerBody');
-  body.replaceChildren(el('p', {cls:'hint', text:'读取中…'}));
+  const body = $('drawerBody');
+  body.replaceChildren(el('div',{cls:'skeleton'}), el('div',{cls:'skeleton'}), el('div',{cls:'skeleton'}));
   openDrawer();
   try{
-    const r = await fetch('/search/api/card?id=' + encodeURIComponent(id), {credentials:'same-origin'});
-    if(!r.ok) throw new Error('HTTP ' + r.status);
-    const d = await r.json();
+    const d = await api('/search/api/card?id=' + encodeURIComponent(id));
     const c = d.card;
     body.replaceChildren();
     body.appendChild(el('h3', {text: c.name}));
     const meta = el('div', {cls:'hint'});
-    meta.appendChild(el('span', {cls:'badge', text: c.type||''}));
-    meta.appendChild(el('span', {text: ' ' + c.id + ' · owner ' + (c.owner||'') + ' · ' + (c.block||'')}));
+    meta.appendChild(el('span', {cls:'badge type', text: c.type||''}));
+    meta.appendChild(el('span', {text:' ' + c.id + ' · owner ' + (c.owner||'') + ' · ' + (c.block||'')}));
     body.appendChild(meta);
     if(c.definition) body.appendChild(el('div', {cls:'defbox', text: c.definition}));
     const dl = el('dl', {cls:'kv'});
     function kv(k, v){ dl.appendChild(el('dt', {text:k})); dl.appendChild(el('dd', {}, [v])); }
-    const srcTxt = el('span', {text: (c.sources||[]).map(x => x.doc||'').join('、') || '—'});
-    kv('来源', srcTxt);
+    kv('来源', el('span', {text: (c.sources||[]).map(x => x.doc||'').join('、') || '—'}));
     if(d.parent){
-      const a = el('a', {text: d.parent.name, onclick: () => openCard(d.parent.id)});
-      a.addEventListener('click', e => e.preventDefault());
+      const a = el('a', {text: d.parent.name});
+      a.addEventListener('click', e => { e.preventDefault(); openCard(d.parent.id); });
       kv('上级', a);
     } else kv('上级', el('span', {text:'—'}));
     const kidsBox = el('span');
-    (d.children||[]).forEach((x, i) => {
-      if(i) kidsBox.appendChild(el('span', {text:'、'}));
-      const a = el('a', {text: x.name, onclick: () => openCard(x.id)});
-      a.addEventListener('click', e => e.preventDefault());
-      kidsBox.appendChild(a);
-    });
-    if(!(d.children||[]).length) kidsBox.textContent = '无';
+    const ch = d.children || [];
+    if(ch.length){
+      ch.forEach((x,i) => {
+        if(i) kidsBox.appendChild(el('span', {text:'、'}));
+        const a = el('a', {text: x.name});
+        a.addEventListener('click', e => { e.preventDefault(); openCard(x.id); });
+        kidsBox.appendChild(a);
+      });
+    } else kidsBox.textContent = '无';
     kv('下级', kidsBox);
     body.appendChild(dl);
-    if(c.raw_note && !c.raw_preview){
-      body.appendChild(el('p', {cls:'hint', text: c.raw_note}));
-    }
-    if(c.raw_preview){
-      const raw = el('div', {cls:'rawbox'});
-      const head = el('div', {cls:'rawhead'});
-      head.appendChild(el('span', {text:'原文（源文件：' + (c.src||'') + '）'}));
-      head.appendChild(el('span', {text:' · '}));
-      const dl = el('a', {text:'下载原件'});
-      dl.setAttribute('href', '/search/api/raw?path=' + encodeURIComponent(c.src||'') + '&download=1');
-      head.appendChild(dl);
-      raw.appendChild(head);
-      const content = el('div', {cls:'rawcontent'});
-      putHtml(content, c.raw_preview);
-      raw.appendChild(content);
-      const btn = el('button', {cls:'ghost mini', text:'展开全文'});
-      btn.addEventListener('click', async () => {
-        try{
-          const rr = await fetch('/search/api/raw?path=' + encodeURIComponent(c.src||''), {credentials:'same-origin'});
-          if(!rr.ok) throw new Error('HTTP ' + rr.status);
-          const dd = await rr.json();
-          putHtml(content, dd.html || '');
-          btn.remove();
-        }catch(e){ content.textContent = '读不了原文：' + e.message; }
-      });
-      raw.appendChild(btn);
-      body.appendChild(raw);
-    }
+    fillRaw(body, c);
   }catch(e){
-    body.replaceChildren(el('p', {cls:'hint', text:'读不了：' + e.message}));
+    body.replaceChildren(el('div', {cls:'empty', text:'读不了：' + e.message}));
   }
 }
-
-// ---------- 视图切换 ----------
+function fillRaw(container, c){
+  if(!c.raw_preview && !c.raw_note) return;
+  const box = el('div', {cls:'rawbox'});
+  const fromCard = c.raw_from === 'card';
+  box.appendChild(el('div', {cls:'rawhead', text: fromCard
+    ? '原文（卡片内嵌 · 无独立源文件）'
+    : '原文（源文件：' + (c.src||'') + '）'}));
+  if(c.raw_preview){
+    const content = el('div', {cls:'rawcontent'});
+    putHtml(content, c.raw_preview);
+    box.appendChild(content);
+    const row = el('div', {cls:'row'});
+    row.style.padding = '0 .7rem .6rem';
+    const btn = fromCard ? null : el('button', {cls:'ghost mini', text:'展开全文'});
+    if(btn) btn.addEventListener('click', async () => {
+      try{
+        const rr = await api('/search/api/raw?path=' + encodeURIComponent(c.src||''));
+        putHtml(content, rr.html || '');
+        btn.remove();
+      }catch(e){ content.textContent = '读不了原文：' + e.message; }
+    });
+    const dl = fromCard ? null : el('a', {cls:'ghost mini', text:'下载原件',
+      href:'/search/api/raw?path=' + encodeURIComponent(c.src||'') + '&download=1'});
+    if(dl){ dl.setAttribute('target','_blank'); dl.setAttribute('rel','noopener'); dl.style.textDecoration='none'; }
+    if(btn) row.appendChild(btn);
+    row.appendChild(dl);
+    box.appendChild(row);
+  }else{
+    box.appendChild(el('p', {cls:'hint', text: c.raw_note}));
+  }
+  container.appendChild(box);
+}
 function switchView(v){
   view = v;
-  document.getElementById('tabSun').className = 'ghost' + (v==='sun' ? ' on' : '');
-  document.getElementById('tabTree').className = 'ghost' + (v==='tree' ? ' on' : '');
-  document.getElementById('sun').style.display = (v==='sun' ? 'block' : 'none');
-  document.getElementById('legend').style.display = (v==='sun' ? 'flex' : 'none');
-  document.getElementById('tree').style.display = (v==='tree' ? 'block' : 'none');
-  document.getElementById('crumb').style.display = (v==='sun' ? 'flex' : 'none');
+  $('tabSun').className = 'ghost mini' + (v==='sun' ? ' on' : '');
+  $('tabTree').className = 'ghost mini' + (v==='tree' ? ' on' : '');
+  $('sun').style.display = (v==='sun' ? 'block' : 'none');
+  $('legend').style.display = (v==='sun' ? 'flex' : 'none');
+  $('tree').style.display = (v==='tree' ? 'block' : 'none');
+  $('crumb').style.display = (v==='sun' ? 'flex' : 'none');
   if(v==='tree') drawTree(); else drawSun();
 }
-document.getElementById('tabSun').addEventListener('click', () => switchView('sun'));
-document.getElementById('tabTree').addEventListener('click', () => switchView('tree'));
-document.getElementById('btnExpand').addEventListener('click', () => { DATA.nodes.forEach(n => treeOpen.add(n.id)); drawTree(); });
-document.getElementById('btnCollapse').addEventListener('click', () => { treeOpen = new Set(); allRoots.forEach(r => treeOpen.add(r)); drawTree(); });
-document.getElementById('btnClose').addEventListener('click', closeDrawer);
-document.getElementById('btnWide').addEventListener('click', function(){
-  const d = document.getElementById('drawer');
-  d.classList.toggle('wide');
-  this.textContent = d.classList.contains('wide') ? '收窄' : '全屏';
-});
-document.getElementById('scrim').addEventListener('click', closeDrawer);
-document.addEventListener('keydown', e => { if(e.key === 'Escape') closeDrawer(); });
 (function(){
-  const legend = document.getElementById('legend');
+  const legend = $('legend');
   legend.replaceChildren();
   TYPES.forEach(t => {
-    const s = el('span');
+    const s = el('span', {cls:'sw on'});
     const i = el('i');
     i.style.background = COLOR[t];
     s.appendChild(i);
-    s.appendChild(el('span', {text: t}));
+    s.appendChild(el('span', {text:t}));
+    s.addEventListener('click', () => {
+      if(filterTypes.has(t)) filterTypes.delete(t); else filterTypes.add(t);
+      s.classList.toggle('on', filterTypes.has(t));
+      drawSun();
+    });
     legend.appendChild(s);
   });
-  const o = document.getElementById('others');
-  o.textContent = smallCount ? ('另有 ' + smallCount + ' 张零散卡在 ' + smallRoots.length + ' 个小根下（树形视图可见）') : '';
+  $('others').textContent = smallCount ? ('另有 ' + smallCount + ' 张零散卡在 ' + smallRoots.length + ' 个小根下（树形视图可见）') : '';
 })();
+$('tabSun').addEventListener('click', () => switchView('sun'));
+$('tabTree').addEventListener('click', () => switchView('tree'));
+$('btnExpand').addEventListener('click', () => { DATA.nodes.forEach(n => treeOpen.add(n.id)); drawTree(); });
+$('btnCollapse').addEventListener('click', () => { treeOpen = new Set(); allRoots.forEach(r => treeOpen.add(r)); drawTree(); });
+$('btnClose').addEventListener('click', closeDrawer);
+$('scrim').addEventListener('click', closeDrawer);
+$('btnWide').addEventListener('click', function(){
+  const d = $('drawer');
+  d.classList.toggle('wide');
+  this.textContent = d.classList.contains('wide') ? '收窄' : '全屏';
+});
+document.addEventListener('keydown', e => {
+  if(e.key === 'Escape' && path.length){ path.pop(); drawSun(); drawCrumb(); }
+});
 drawCrumb();
 drawSun();
-window.addEventListener('resize', () => { if(view === 'sun') drawSun(); });
+loadWho();
 </script>
 </body>
 </html>

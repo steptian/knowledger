@@ -675,9 +675,12 @@ def search_app(store: TokenStore, admin_token: str, kb_root, public_url: str = "
             return JSONResponse({"error": "未登录或 token 已被撤销"}, status_code=401)
         rel = request.query_params.get("path", "")
         if request.query_params.get("download") == "1":
+            if not rel:
+                return JSONResponse({"error": "这张卡没有独立的源文件（内容来自核心表导入），"
+                                               "没有原件可下载"}, status_code=404)
             p = _raw_path(rel)
             if not p:
-                return JSONResponse({"error": "找不到这个源文件"}, status_code=404)
+                return JSONResponse({"error": f"找不到这个源文件：{rel}"}, status_code=404)
             from starlette.responses import FileResponse
             return FileResponse(p, filename=p.name)
         p = _raw_path(rel)

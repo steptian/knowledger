@@ -1,0 +1,309 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>__BRAND__ · 维护待办</title>
+<link rel="icon" type="image/svg+xml" href="__FAVICON__">
+<style>
+__CSS__
+.wrap{max-width:1140px;overflow-wrap:anywhere}
+#login{max-width:440px;margin:6vh auto}
+#login .row{margin-top:1rem}
+#pwd{min-width:0}
+.pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem}
+#health{margin:1.1rem 0}
+#health h2,dialog h2{margin:0 0 .35rem}
+#health b{font-size:17px}
+#health p,.task p{margin:.2rem 0 0;font-size:13px}
+#counts{gap:.5rem}
+#heading{margin:1.8rem 0 .7rem}
+#heading h2{font-size:18px;letter-spacing:0;color:var(--ink);margin:0}
+#heading label{font-size:14px}
+input[type=checkbox]{accent-color:#925805;width:16px;height:16px;vertical-align:middle}
+.task{padding:1rem 1.2rem;gap:1rem}
+.task+.task{border-top:1px solid var(--line)}
+.task .grow{min-width:0}
+.task h3{font-size:16px}
+.task .badge{margin-right:.45rem;vertical-align:middle}
+#feedback:not(:empty),#problem:not(:empty){margin:1rem 0;padding:.7rem 1rem;background:var(--surface);border-left:3px solid currentColor}
+.warn{color:#925805}
+.diff-summary{margin:.2rem 0 .6rem;color:var(--muted);font-size:13px}
+dialog{max-width:960px;overflow-wrap:anywhere;color:var(--ink)}
+dialog .dlg-body{max-height:76dvh}
+dialog section,dialog details{margin-top:1rem}
+dialog summary{cursor:pointer;font-weight:600;font-size:14px}
+dialog pre{font-family:inherit;font-size:14px;line-height:1.7;margin:0}
+#after{background:#f2f7ee;border-color:#d7e4d1}
+#approval{padding-top:1rem;border-top:1px solid var(--line)}
+#approval .row{margin-top:1rem;justify-content:flex-end}
+#previewError{margin-top:.7rem}
+@media(max-width:720px){
+  .pair{grid-template-columns:minmax(0,1fr);gap:.6rem}
+  .topbar .inner{gap:.45rem}
+  .nav{order:3;width:100%;justify-content:space-between;gap:0}
+  .nav a{padding:.35rem .42rem}
+  .task{gap:.6rem;padding:.9rem}
+  .task button{width:100%}
+  dialog{width:96vw}
+  dialog .dlg-body{padding:.9rem}
+  dialog pre{max-height:250px}
+}
+</style>
+</head>
+<body data-nav="tasks">
+__NAV__
+<div class="wrap">
+  <form id="login" class="card pad hide">
+    <h1>登录维护待办</h1>
+    <p class="sub">使用管理员发给你的令牌登录。只读账号可查看全库汇总，无法确认变更。</p>
+    <div class="row">
+      <input id="pwd" class="grow" type="password" required aria-label="令牌" placeholder="粘贴你的令牌">
+      <button id="enter">进入</button>
+    </div>
+    <div id="loginerr" class="err" role="alert"></div>
+  </form>
+  <main id="main" class="hide">
+    <div class="row"><h1>维护待办</h1><span class="spacer"></span>
+      <button class="ghost" id="refresh">刷新</button></div>
+    <div id="health" class="pair">
+      <section class="card pad"><h2>知识库发布</h2><div id="publication"></div></section>
+      <section class="card pad"><h2>副本同步</h2><div id="sync"></div></section>
+    </div>
+    <div class="row" id="counts"></div>
+    <p class="sub" id="scope"></p>
+    <div id="feedback" class="ok" role="status"></div>
+    <div id="heading" class="row">
+      <h2 id="title">来源复核</h2><span class="spacer"></span>
+      <label><input id="mine" type="checkbox"> 只看我能确认的</label>
+    </div>
+    <div id="queue" class="card"></div>
+  </main>
+  <div class="err" role="alert" id="problem"></div>
+  <div class="empty" role="status" id="loading">正在读取待办…</div>
+</div>
+<dialog id="preview" aria-labelledby="docName">
+  <div class="dlg-head">
+    <h3 id="docName"></h3>
+    <button class="xbtn" id="close" aria-label="关闭">×</button>
+  </div>
+  <div class="dlg-body" id="content">
+    <div class="hint" id="source"></div>
+    <div id="comparison" class="hide">
+      <div class="diff-summary" id="diffSummary"></div>
+      <div class="pair">
+        <section><h2>原候选条目</h2><pre id="before"></pre></section>
+        <section><h2>新候选条目</h2><pre id="after"></pre></section>
+      </div>
+      <details id="raw"><summary>阅读新版正文</summary><div class="defbox" id="text"></div></details>
+      <section><h2>保留的定义</h2><div class="defbox" id="definition"></div></section>
+      <section><h2>保留的关系</h2><div class="defbox" id="edges"></div></section>
+      <section id="approval">
+        <label><input id="checked" type="checkbox"> 我已核对新来源和候选条目，现有定义与关系仍然适用。</label>
+        <p class="sub">确认只更新来源记录和候选条目。若定义或关系需要调整，请先交给维护者处理。</p>
+        <div class="row"><button class="ghost" id="defer">暂不确认</button>
+          <button id="submit" disabled>确认来源和候选</button></div>
+      </section>
+    </div>
+    <div id="previewError" class="err" role="alert"></div>
+  </div>
+</dialog>
+<script>__COMMON_JS__</script>
+<script>
+let tasks=[], current=null, submitting=false, role="";
+const stamp=s=>s ? s.replace('T',' ') : '暂无记录';
+const line=(text,cls='muted')=>el('p',{text,cls});
+
+function publication(p){
+  if(!p || !p.ready){
+    $('publication').replaceChildren(
+      el('b',{text:'尚未就绪',cls:'err'}),
+      line((p && p.reason) || '请联系维护者核对发布状态'));
+    return;
+  }
+  const n=p.pending_count||0;
+  if(!n){
+    $('publication').replaceChildren(
+      el('b',{text:'已发布',cls:'ok'}),
+      line('发布时间 · '+stamp(p.published_at)));
+  } else {
+    $('publication').replaceChildren(
+      el('b',{text:'已发布 · 局部隔离 '+n+' 张待复审卡',cls:'warn'}),
+      line('发布时间 · '+stamp(p.published_at)),
+      line(p.snapshot_stale
+        ? '待复核文档已实时从网页检索隔离，离线快照尚未同步（确认复核或运行 knowledger build 后更新）。'
+        : '待复核文档已从网页检索与离线快照局部隔离，其余已审核内容正常可用。'));
+  }
+}
+function relTime(iso){
+  const t=iso ? new Date(iso).getTime() : NaN;
+  if(!t || isNaN(t)) return null;
+  const min=Math.max(0,Math.floor((Date.now()-t)/60000));
+  if(min<60) return {text:'（'+min+' 分钟前）',stale:false};
+  return {text:'（'+Math.floor(min/60)+' 小时前 · 疑似停滞，请检查调度与日志）',stale:true};
+}
+function syncStatus(s){
+  if(!s){
+    $('sync').replaceChildren(el('b',{text:'暂无同步记录'}),
+      line('此账号看不到同步状态或本实例没有同步记录，无法判断最近一次同步是否成功。请在运行同步脚本的机器上核对。'));
+    return;
+  }
+  const rel=relTime(s.checked_at);
+  $('sync').replaceChildren(
+    el('b',{text:({ok:'同步成功',blocked:'需要人工处理',error:'同步失败'})[s.state] || '状态未知',
+      cls:s.state==='ok'?'ok':'err'}),line(s.message||''),
+    line('最近检查 · '+stamp(s.checked_at)+(rel?' '+rel.text:''), rel && rel.stale ? 'warn' : 'muted'),
+    line('上次成功 · '+stamp(s.last_success)));
+}
+const manual={'原件缺失':'请维护者先恢复原件','缺少审核指纹':'请维护者核对来源和候选条目'};
+const canConfirm=t=>t.can_review && !manual[t.reason];
+function diffSummary(before,after){
+  const norm=s=>(s||'').split('\n').map(x=>x.trim())
+    .filter(x=>/^\d+\.\s+/.test(x)).map(x=>x.replace(/^\d+\.\s+/,''));
+  const count=arr=>{const m=new Map(); arr.forEach(x=>m.set(x,(m.get(x)||0)+1)); return m;};
+  const a=norm(before), b=norm(after), ma=count(a), mb=count(b);
+  let kept=0;
+  ma.forEach((n,k)=>{kept+=Math.min(n,mb.get(k)||0);});
+  const added=b.length-kept, removed=a.length-kept;
+  if(!added && !removed) return '候选条目未变，请重点核对新版正文。';
+  return '候选变更：新增 '+added+' 条 · 移除 '+removed+' 条 · 未变 '+kept+' 条。';
+}
+function renderQueue(){
+  const list=$('mine').checked ? tasks.filter(canConfirm) : tasks;
+  $('title').textContent='来源复核 · '+list.length;
+  if(!list.length){
+    $('queue').replaceChildren(el('div',{cls:'empty',text:role==='readonly'?'只读账号仅展示上方全库汇总。':tasks.length?'暂无你可以确认的来源。':role==='full'?'你负责的文档暂无来源待复核。':'暂无需要复核的来源。'}));
+    return;
+  }
+  $('queue').replaceChildren(...list.map(t=>{
+    const info=el('div',{cls:'grow'},[
+      el('h3',null,[el('span',{cls:'badge type',text:t.reason}),el('span',{text:t.name||t.id})]),
+      line('负责人 · '+(t.owner||'未认领')+'　'+(({active:'原已激活，待复核',draft:'草稿'})[t.status]||t.status||'')),
+      line(t.src||'来源未记录')
+    ]);
+    const row=el('article',{cls:'row task'},[info]);
+    if(canConfirm(t)) row.append(el('button',{text:'对比并复核',onclick:()=>preview(t)}));
+    else row.append(line(manual[t.reason]||'请联系负责人复核'));
+    return row;
+  }));
+}
+async function refresh(){
+  $('refresh').disabled=true;
+  $('problem').replaceChildren();
+  $('loading').classList.remove('hide');
+  try{
+    const d=await api('/tasks/api/list');
+    publication(d.publication);
+    syncStatus(d.sync);
+    const counts={pending:'待复核来源',unclaimed:'待认领',drafts:'草稿',edges:'待审关系',missing_reviewers:'缺审核人'};
+    $('counts').replaceChildren(...Object.entries(counts).map(([k,label])=>
+      el('span',{cls:'chip'},[el('span',{text:label}),el('b',{text:d.counts[k]})])));
+    role=d.role;
+    const scope={
+      full:'下方仅列出你负责的文档，确认需具备所在块的审核权限。',
+      admin:'管理员可查看全部待办，请使用负责人的具名可写令牌确认。',
+      readonly:'请联系对应文档的负责人复核。'
+    };
+    $('scope').textContent='以上是全库统计。'+(scope[role]||'');
+    if(role!=='full') $('mine').checked=false;
+    $('mine').parentElement.classList.toggle('hide',role!=='full');
+    tasks=d.tasks;
+    renderQueue();
+    $('mine').disabled=!tasks.some(canConfirm) && !$('mine').checked;
+  }catch(e){
+    $('queue').replaceChildren();
+    $('problem').replaceChildren(el('span',{text:'待办读取失败，请刷新重试。'+e.message+' '}),
+      el('a',{href:'/tasks/',text:'重新进入'}));
+    if(!await loadWho()){
+      $('main').classList.add('hide');
+      $('login').classList.remove('hide');
+    }
+  }finally{
+    $('loading').classList.add('hide');
+    $('refresh').disabled=false;
+  }
+}
+$('login').onsubmit=async e=>{
+  e.preventDefault();
+  $('enter').disabled=true;
+  $('loginerr').textContent='';
+  try{
+    await api('/search/api/login',{method:'POST',body:JSON.stringify({token:$('pwd').value.trim()})});
+    $('pwd').value='';
+    await start();
+  }catch(err){$('loginerr').textContent=err.message;}
+  finally{$('enter').disabled=false;}
+};
+async function start(){
+  if(await restoreSession()) await refresh();
+  else{
+    $('login').classList.remove('hide');
+    $('loading').classList.add('hide');
+  }
+}
+
+async function preview(task){
+  const dlg=$('preview');
+  const request=current={id:task.id};
+  $('docName').textContent=task.name||task.id;
+  $('source').textContent='正在读取新版来源…';
+  $('comparison').classList.add('hide');
+  $('diffSummary').textContent='';
+  $('previewError').textContent='';
+  $('raw').open=false;
+  $('checked').checked=false;
+  $('submit').disabled=true;
+  dlg.showModal();
+  $('content').scrollTop=0;
+  try{
+    const d=await api('/tasks/api/preview?id='+encodeURIComponent(task.id));
+    if(current!==request || !dlg.open) return;
+    if(d.id!==task.id || !d.revision) throw new Error('版本信息不完整，请刷新待办。');
+    $('source').textContent=d.src;
+    $('before').textContent=d.before||'无原候选';
+    $('after').textContent=d.after||'无新候选';
+    $('diffSummary').textContent=diffSummary(d.before,d.after);
+    $('text').textContent=d.text||'暂无正文';
+    $('definition').textContent=d.definition||'暂无定义';
+    $('edges').textContent=d.edges.join('\n')||'暂无关系';
+    $('comparison').classList.remove('hide');
+    $('submit').onclick=()=>submitReview(d.id,d.revision);
+  }catch(e){
+    if(current===request){
+      $('source').textContent=task.src;
+      $('previewError').textContent='无法读取对比内容。'+e.message;
+    }
+  }
+}
+async function submitReview(id,revision){
+  if(submitting || !$('checked').checked || current?.id!==id) return;
+  submitting=true;
+  $('submit').disabled=$('checked').disabled=$('close').disabled=$('defer').disabled=true;
+  $('previewError').textContent='';
+  $('submit').textContent='正在确认…';
+  try{
+    const d=await api('/tasks/api/confirm',{method:'POST',body:JSON.stringify({id,revision})});
+    if(!d.message || !d.publication) throw new Error('未收到完整的确认结果。');
+    $('feedback').textContent=$('docName').textContent+' · '+d.message;
+    publication(d.publication);
+    $('preview').close();
+    await refresh();
+  }catch(e){
+    $('previewError').textContent=e.message+' 请关闭并刷新待办，核对最新版本后再操作。';
+    $('checked').checked=false;
+    $('comparison').classList.add('hide');
+  }finally{
+    submitting=false;
+    $('checked').disabled=$('close').disabled=$('defer').disabled=false;
+    $('submit').textContent='确认来源和候选';
+  }
+}
+document.addEventListener('keydown',e=>{if(submitting && e.key==='Escape'){e.preventDefault();e.stopPropagation();}},true);
+$('close').onclick=$('defer').onclick=()=>$('preview').close();
+$('checked').onchange=()=>{$('submit').disabled=!$('checked').checked;};
+$('refresh').onclick=refresh;
+$('mine').onchange=renderQueue;
+start();
+</script>
+</body>
+</html>

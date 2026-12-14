@@ -6,7 +6,7 @@ import asyncio
 import json
 from pathlib import Path
 
-from knowledger import remote  # noqa: E402
+from knowledger import compile as C, config, remote  # noqa: E402
 from knowledger.remote import READONLY_ROLE, RoleGate, TokenStore, WRITE_TOOLS  # noqa: E402
 
 
@@ -111,7 +111,7 @@ def test_all_pages_js_have_no_syntax_error(tmp_path):
     tpl = Path(__file__).resolve().parents[1] / "src" / "knowledger" / "templates"
     pages = {
         name: _js_of((tpl / name).read_text(encoding="utf-8"))
-        for name in ("admin.html", "search.html", "map.html")
+        for name in ("admin.html", "search.html", "map.html", "tasks.html")
     }
     pages["common"] = _js_of((tpl / "common.js").read_text(encoding="utf-8"))
     for name, js in pages.items():
@@ -142,10 +142,46 @@ def test_admin_detail_accepts_truncated_token(tmp_path):
     assert r.json()["token"] == store.list()[0].token
 
 
-def test_search_login_and_query(tmp_path):
-    """网页检索：用自己的 token 登录 → 搜到东西；错 token 不给进。"""
-    import json
+def test_brand_and_trust_fields_on_pages(tmp_path, kb):
+    """多实例品牌名渲染（页面含 cfg.name，不含硬编码「正也知识库」）；
+    map.html 自带与检索页对齐的可信查证字段（纠错信息、发布时间）。"""
+    from starlette.testclient import TestClient
 
+    from knowledger.remote import admin_app
+
+    cfg = config.load(kb)
+    assert C.build(cfg) == 0
+    store = _store(tmp_path)
+    client = TestClient(admin_app(store, "adm", kb_root=str(kb)))
+    assert client.post("/search/api/login", json={"token": "adm"}).status_code == 200
+    for path in ("/search/", "/tasks/", "/admin/", "/map/"):
+        html = client.get(path).text
+        assert "正也知识库" not in html
+        assert f'<span class="dot">K</span>{cfg.name}</div>' in html
+    map_html = client.get("/map/").text
+    assert "复制纠错信息" in map_html and "发布时间" in map_html
+
+
+def test_tampered_snapshot_blocks_web(tmp_path, kb):
+    """快照被篡改仍是整库阻断：Web 503（局部隔离只豁免待复审，不豁免完整性）。"""
+    from starlette.testclient import TestClient
+
+    from knowledger.remote import admin_app
+
+    cfg = config.load(kb)
+    assert C.build(cfg) == 0
+    store = _store(tmp_path)
+    client = TestClient(admin_app(store, "adm", kb_root=str(kb)))
+    assert client.post("/search/api/login", json={"token": "adm"}).status_code == 200
+    assert client.get("/search/api/tree").status_code == 200
+    (cfg.build / "snapshot" / "_misc.md").write_text("篡改")
+    for endpoint in ("/search/api/tree", "/search/api/card?id=EXAMPLE-001", "/map/"):
+        assert client.get(endpoint).status_code == 503
+    assert client.post("/search/api/query", json={"q": "x"}).status_code == 503
+
+
+def test_search_login_and_query(tmp_path, kb):
+    """网页检索：用自己的 token 登录 → 搜到东西；错 token 不给进。"""
     from starlette.testclient import TestClient
 
     from knowledger.remote import admin_app
@@ -153,32 +189,9 @@ def test_search_login_and_query(tmp_path):
     store = _store(tmp_path)
     t = store.create("查知识的人", READONLY_ROLE)
 
-    kb = tmp_path / "kb"
-    (kb / "build").mkdir(parents=True)
-    onto = {
-        "rewrite": {},
-        "edges": [],
-        "entities": [
-            {
-                "id": "F-1",
-                "name": "费控系统",
-                "type": "BigFeature",
-                "status": "active",
-                "owner": "Step",
-                "block": "product",
-                "path": "费控系统",
-                "definition": "预算与费用",
-                "candidates": [],
-                "evidence": {"src": "raw/x.md"},
-                "glossary_hits": [],
-                "versions": ["2026-11"],
-            }
-        ],
-    }
-    (kb / "build" / "ontology.json").write_text(
-        json.dumps(onto, ensure_ascii=False), encoding="utf-8"
-    )
-
+    ex = next((kb / "blocks").rglob("EXAMPLE-001.md"))
+    ex.write_text(ex.read_text().replace("示例功能", "费控系统"))
+    assert C.build(config.load(kb)) == 0
     client = TestClient(admin_app(store, "adm-secret", kb_root=str(kb)))
 
     assert client.get("/search/").status_code == 200
@@ -198,18 +211,14 @@ def test_search_login_and_query(tmp_path):
     assert client.post("/search/api/query", json={"q": "费控"}).status_code == 401
 
 
-def test_search_accepts_admin_token(tmp_path):
+def test_search_accepts_admin_token(tmp_path, kb):
     """管理员自己也要能进检索页（admin token 不是 tokens.json 里的一枚）。"""
     from starlette.testclient import TestClient
 
     from knowledger.remote import admin_app
 
     store = _store(tmp_path)
-    kb = tmp_path / "kb"
-    (kb / "build").mkdir(parents=True)
-    (kb / "build" / "ontology.json").write_text(
-        '{"rewrite":{},"edges":[],"entities":[]}', encoding="utf-8"
-    )
+    assert C.build(config.load(kb)) == 0
     client = TestClient(admin_app(store, "adm-secret", kb_root=str(kb)))
 
     assert (
@@ -257,18 +266,14 @@ def test_admin_login_sets_cookie_and_api_uses_it(tmp_path):
     assert client.get("/admin/api/tokens").status_code == 401
 
 
-def test_admin_session_also_opens_search(tmp_path):
+def test_admin_session_also_opens_search(tmp_path, kb):
     """在 /admin/ 登录一次，/search/ 与 /map/ 不用再登（同一套 cookie，路径全站）。"""
     from starlette.testclient import TestClient
 
     from knowledger.remote import admin_app
 
     store = _store(tmp_path)
-    kb = tmp_path / "kb"
-    (kb / "build").mkdir(parents=True)
-    (kb / "build" / "ontology.json").write_text(
-        '{"rewrite":{},"edges":[],"entities":[]}', encoding="utf-8"
-    )
+    assert C.build(config.load(kb)) == 0
     client = TestClient(admin_app(store, "adm-secret", kb_root=str(kb)))
 
     assert (

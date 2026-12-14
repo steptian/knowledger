@@ -1,45 +1,67 @@
 #!/bin/bash
-# 远程改动回流：服务器 → 本机同步副本 → codeup。
-# 落脚点在 ~/knowledger/kb-sync（不在「文稿」目录里）——
-# macOS 的隐私保护会拒绝 launchd 起的进程访问 ~/Documents，放家里才跑得起来。
-# 语义：自动攒批；本地有未提交改动或 push 冲突 → 停下等人，不硬来。
+# 服务器 → 本机同步副本 → codeup。launchd 无法访问「文稿」，副本放在家目录。
+# 0 成功（含无变化），1 运行失败，2 需人工处理。只在本机写状态。
 set -uo pipefail
-
-KB="${KB:-$HOME/knowledger/kb-sync}"   # 同步副本（不在「文稿」目录里，launchd 才跑得动）
+export TZ=Asia/Shanghai
+KB="${KB:-$HOME/knowledger/kb-sync}"
 HOST="${KB_HOST:-root@121.41.39.12}"
 KEY="${KB_SSH_KEY:-$HOME/.ssh/_zuochuan.pem}"
 LOG="${KB_SYNC_LOG:-/tmp/knowledger-sync.log}"
-RSYNC=(rsync -e "ssh -i $KEY")
 
-log() { printf '[%s] %s\n' "$(date '+%F %T')" "$*" >> "$LOG"; }
+finish() {
+  local code=$1 state=$2 message=$3
+  printf '[%s] %s %s\n' "$(date '+%F %T')" "$state" "$message" >&2
+  printf '[%s] %s %s\n' "$(date '+%F %T')" "$state" "$message" >> "$LOG" || code=1
+  python3 - "$state" "$message" <<'PY' || exit 1
+import json
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from tempfile import NamedTemporaryFile
 
-cd "$KB" || { log "✗ 同步副本不存在：$KB"; exit 1; }
+state, message = sys.argv[1:]
+path = Path("build/sync-status.json")
+path.parent.mkdir(exist_ok=True)
+now = datetime.now(timezone(timedelta(hours=8))).isoformat(timespec="seconds")
+try:
+    last = json.loads(path.read_text(encoding="utf-8")).get("last_success")
+except FileNotFoundError:
+    last = None
+except (ValueError, AttributeError) as exc:
+    print(f"旧回流状态不可读，无法恢复上次成功时间：{exc}", file=sys.stderr)
+    last = None
+with NamedTemporaryFile(mode="w", dir=path.parent, encoding="utf-8", delete=False) as f:
+    json.dump(dict(state=state, message=message, checked_at=now,
+                   last_success=now if state == "ok" else last), f, ensure_ascii=False)
+Path(f.name).replace(path)
+PY
+  exit "$code"
+}
 
-# 1) 本地有未提交改动 → 停（等人处理）
-if [ -n "$(git status --porcelain)" ]; then
-  log "✗ 同步副本有未提交改动，跳过回流（先处理）"
-  exit 0
-fi
+cd "$KB" || { echo "同步副本不存在：$KB" >&2; exit 1; }
+KB="$PWD"
+# 即使旧副本没有忽略 build/，本机状态也不能影响工作区检查或进入提交。
+paths=(. ':(exclude)build/sync-status.json')
+changes=$(git status --porcelain -- "${paths[@]}" 2>>"$LOG") || finish 1 error "git status 失败"
+[ -z "$changes" ] || finish 2 blocked "同步副本有未提交改动，先检查 git status"
+git pull --rebase origin main >>"$LOG" 2>&1 || finish 2 blocked "拉取失败，检查网络与 git status，处理 rebase 冲突"
+# 上一次 push 失败后工作区可能干净。不能将尚未推送的提交误报为「无变化」。
+pending=$(git rev-list --count FETCH_HEAD..HEAD 2>>"$LOG") || finish 1 error "无法核对本地提交"
+[ "$pending" = 0 ] || finish 2 blocked "有 $pending 个未推送提交，核对 git log 后手动推送"
 
-# 2) 先跟远端对齐（别人推了东西就 rebase；冲突 → 停下等人）
-if ! git pull --rebase origin main >>"$LOG" 2>&1; then
-  log "✗ git pull --rebase 失败（远端有冲突？）——停下等人处理：cd $KB && git status"
-  exit 0
-fi
+rsync -e "ssh -i $KEY" -a --exclude .git --exclude build --exclude tool --exclude __pycache__ \
+  --exclude '*.egg-info' "$HOST:/data/knowledger/kb/" "$KB/" >>"$LOG" 2>&1 ||
+  finish 1 error "rsync 失败，检查连接和本地是否有部分改动"
 
-# 3) 拉服务器上的改动（只拉内容，不碰 .git / build / tool 副本）
-"${RSYNC[@]}" -a --exclude .git --exclude build --exclude tool --exclude __pycache__ \
-  --exclude '*.egg-info' "$HOST:/data/knowledger/kb/" "$KB/" >>"$LOG" 2>&1 || {
-  log "✗ rsync 失败（服务器连不上？）"; exit 1; }
-
-# 4) 有变化 → commit
-[ -z "$(git status --porcelain)" ] && exit 0
-git add -A || { log "✗ git add 失败"; exit 1; }
-git commit -q -m "远程改动回流（knowledger MCP · $(date '+%F %T')）" || { log "✗ commit 失败"; exit 1; }
-
-# 5) 推 codeup；冲突 → 停下等人
-if git push origin main >>"$LOG" 2>&1; then
-  log "✓ 已推 codeup：$(git rev-parse --short HEAD)"
+changes=$(git status --porcelain -- "${paths[@]}" 2>>"$LOG") || finish 1 error "同步后 git status 失败"
+if [ -n "$changes" ]; then
+  git add -A -- "${paths[@]}" >>"$LOG" 2>&1 || finish 1 error "git add 失败"
+  git commit -q -m "远程改动回流（knowledger MCP · $(date '+%F %T')）" >>"$LOG" 2>&1 ||
+    finish 1 error "git commit 失败"
+  git push origin main >>"$LOG" 2>&1 || finish 2 blocked "推送失败，检查网络、远端差异和未推送提交"
+  result="已推送"
 else
-  log "✗ push 失败（远端有新提交？）——停下等人处理：cd $KB && git pull --rebase origin main && git push origin main"
+  result="无变化"
 fi
+rev=$(git rev-parse --short HEAD 2>>"$LOG") || finish 1 error "无法获取当前版本"
+finish 0 ok "$result · $rev"

@@ -44,6 +44,10 @@ def sha(p: Path) -> str:
     return hashlib.sha256(p.read_bytes()).hexdigest()[:12]
 
 
+def sidecar_sha(path: Path) -> str:
+    return "sha256-" + hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else "absent"
+
+
 def read_text(p: Path) -> str:
     if p.suffix.lower() in BINARY_EXT | DOCX_EXT:
         return ""
@@ -325,6 +329,14 @@ def candidate_tag(c: dict) -> str:
     return "§" if c["kind"] == "section" else "•"
 
 
+def candidate_lines(cands: list[dict]) -> list[str]:
+    lines = []
+    for i, c in enumerate(cands, 1):
+        extra = f"　{c['note']}" if c.get("note") else ""
+        lines.append(f"{i}. {candidate_tag(c)} {c['title']}{extra}")
+    return lines or ["（未切出候选条目：文档可能没有结构化表行 / 三级标题；人读后手工补）"]
+
+
 def parse_candidates(body: str) -> list[dict]:
     """Inverse of the numbered list we write into cards (used by compile)."""
     out = []
@@ -419,14 +431,19 @@ def cards(cfg: Config) -> int:
     manifest: list[ManifestItem] = []
     today = date.today().isoformat()
     claimed = {q.stem for q in cfg.blocks_dir.rglob("*.md")} if cfg.blocks_dir.exists() else set()
+    # 已认领文档以来源路径保持身份，更新时只生成复审任务，避免重复认领。
+    known = {source_of(body, cfg)[0]: str(f["id"])
+             for _, f, body in iter_cards(cfg, include_staging=False)
+             if f.get("type") == "Doc" and f.get("id") and f.get("status") not in ("deprecated", "已废弃")}
     skipped = 0
     for p, rel in doc_files(cfg):
-        src_sha = sha(p)
+        full_sha = hashlib.sha256(p.read_bytes()).hexdigest()
+        src_sha = full_sha[:12]
         sidecar = p.with_name(p.name + ".md")   # 旁车：a.docx → a.docx.md
         text = _body_text(cfg, p, sidecar, src_sha[:12])
         block = infer_block(cfg, text, rel) if text else next(iter(cfg.blocks))
         cands = extract_candidates(cfg, text) if text else []
-        doc_id = "D-" + src_sha[:8].upper()
+        doc_id = known.get(f"raw/{rel}", "D-" + src_sha[:8].upper())
         needs_ocr = not text
         manifest.append(ManifestItem(doc_id, str(rel), src_sha, block, cfg.blocks[block].default_type, len(cands), needs_ocr))
         out = cfg.staging / f"{doc_id}.md"
@@ -437,6 +454,8 @@ def cards(cfg: Config) -> int:
         owner = existing.get("owner", "待审")  # re-running cards must not wipe a human's review
         lines = [
             "---", f"id: {doc_id}", "type: Doc", f"name: {p.name}", f"owner: {owner}", f"block: {block}",
+            f"source_sha: sha256-{full_sha}",
+            "sidecar_sha: " + sidecar_sha(sidecar),
             "status: draft", f"valid_from: {today}", "version: 1",
             "sources:", f"  - doc: {doc_id}", "    version: 1",
             "relates_to: []", "---", "",
@@ -448,11 +467,7 @@ def cards(cfg: Config) -> int:
         if needs_ocr:
             lines.append("- ⚠ 二进制文档（doc / pdf / docx / xlsx）：无正文，需 OCR 或手工补旁车 .md 后重跑 cards")
         lines += ["", f"## 候选条目（{len(cands)} 条；人审后决定哪些升为实例）", ""]
-        for i, c in enumerate(cands, 1):
-            extra = f"　{c['note']}" if c.get("note") else ""
-            lines.append(f"{i}. {candidate_tag(c)} {c['title']}{extra}")
-        if not cands:
-            lines.append("（未切出候选条目：文档可能没有结构化表行 / 三级标题；人读后手工补）")
+        lines.extend(candidate_lines(cands))
         lines += ["", "## 待验证 / 争议", "待人审：归属块、owner、哪些候选条目升为实例。"]
         out.write_text("\n".join(lines) + "\n", encoding="utf-8")
     import json

@@ -68,6 +68,7 @@ def extract(cfg: Config) -> dict:
             **_opt("valid_from", f.get("valid_from")),
             **_opt("versions", [str(v) for v in f["versions"]] if f.get("versions") else None),
             **_opt("definition", definition or None),
+            **_opt("source_review", f["source_reviews"][-1] if f.get("source_reviews") else None),
             "evidence": {"file": str(p.relative_to(cfg.root)), "symbol": f"{f.get('type')}:{f.get('id')}",
                          "src": src_rel,
                          "src_sha": hashlib.sha256(src_path.read_bytes()).hexdigest()[:12] if src_path else None},
@@ -283,10 +284,12 @@ def _drop_banner_snapshot(cfg: Config) -> None:
         p.write_text(json.dumps(g, ensure_ascii=False, indent=1), encoding="utf-8")
 
 
-def _snap_card_lines(e: dict, depth: int, ok_edges: dict[str, list[dict]], by_name: dict[str, str]) -> list[str]:
+def _snap_card_lines(e: dict, depth: int, ok_edges: dict[str, list[dict]], by_name: dict[str, str],
+                     exclude_ids: set[str] | None = None) -> list[str]:
     """一张卡的快照行：嵌套列表项 + 定义 + ok 边。contains 父边不重写——树本身就是它。
     边箭头按「我在哪端」翻转：声明卡上 out 是 →，另一端上同一个 out 边是 ←。"""
     cid = str(e["id"])
+    exclude = exclude_ids or set()
     ind = "  " * depth
     meta = f"{e['type']} · {e['status']} · owner {e['owner']}"
     if e.get("versions"):
@@ -306,8 +309,9 @@ def _snap_card_lines(e: dict, depth: int, ok_edges: dict[str, list[dict]], by_na
                 other, arrow = str(ed["from"]), ("→" if ed["direction"] == "in" else "←")
             # 边指向 deprecated/不存在目标的 → 不进快照（无名字裸 id 会被误读；复审）。
             # 只看边的目标端（to），不看显示的另一端——draft 源卡已审 ok 的边标签照留（卡本体不进，S4' 已锁行为）。
+            # 待复审隔离卡同理：邻居卡上的边行不能露出被隔离卡的裸 id。
             target = str(ed.get("to") or ed["other"])
-            if target not in by_name:
+            if target not in by_name or other in exclude:
                 continue
             parts.append(f"{ed['rel']} {arrow} {other}{by_name.get(other, '')}")
         if parts:
@@ -315,13 +319,18 @@ def _snap_card_lines(e: dict, depth: int, ok_edges: dict[str, list[dict]], by_na
     return lines
 
 
-def write_snapshot(cfg: Config, onto: dict) -> Path:
+def write_snapshot(cfg: Config, onto: dict, exclude_ids: set[str] | None = None) -> Path:
     """AI 只读快照（v2 §2 信任边界 1：draft / deprecated 不进「已背书」区）。
+    exclude_ids：待复审隔离卡（局部隔离，v2 §4）——不进快照本体，也不在邻居卡边行里露 id。
     SNAPSHOT.md 只留索引（每根一行），分片 build/snapshot/<根id>.md 按 contains 树一片；
     无 contains 边的孤儿卡与成环卡归 _misc.md。定义全文进分片（≈250 KB，agent 按需取）。"""
+    exclude = {str(x) for x in (exclude_ids or ())}
     cfg.build.mkdir(exist_ok=True)
-    ents = [e for e in onto["entities"] if e["status"] not in ("draft", "deprecated", "已废弃")]
+    ents = [e for e in onto["entities"] if e["status"] not in ("draft", "deprecated", "已废弃")
+            and str(e["id"]) not in exclude]
     n_draft = sum(1 for e in onto["entities"] if e["status"] == "draft")
+    n_pending = sum(1 for e in onto["entities"] if e["status"] not in ("draft", "deprecated", "已废弃")
+                    and str(e["id"]) in exclude)
     n_dep = int(onto["meta"].get("deprecated", 0))
     by_id = {str(e["id"]): e for e in ents}
     by_name = {cid: f" {e['name']}" for cid, e in by_id.items()}
@@ -351,7 +360,7 @@ def write_snapshot(cfg: Config, onto: dict) -> Path:
                 return   # 双 contains 边 / move 造环时只算一次（复审 Q5：需 visited 集）
             walked.add(cid)
             count += 1
-            out.extend(_snap_card_lines(by_id[cid], depth, ok_edges, by_name))
+            out.extend(_snap_card_lines(by_id[cid], depth, ok_edges, by_name, exclude))
             for ch in sorted(set(children.get(cid, [])), key=lambda c: (by_id[c]["name"], c)):
                 walk(ch, depth + 1)
 
@@ -375,15 +384,16 @@ def write_snapshot(cfg: Config, onto: dict) -> Path:
                   key=lambda c: (by_id[c]["block"], by_id[c]["type"], c))   # 孤儿卡 + 环上卡
     misc_lines: list[str] = []
     for cid in misc:
-        misc_lines.extend(_snap_card_lines(by_id[cid], 0, ok_edges, by_name))
+        misc_lines.extend(_snap_card_lines(by_id[cid], 0, ok_edges, by_name, exclude))
         misc_lines.append("")
     (cfg.build / "snapshot").mkdir(exist_ok=True)
     (cfg.build / "snapshot" / "_misc.md").write_text("\n".join([
         f"# 快照分片 · 无 contains 边的卡（{len(misc)} 张）", "",
         f"> 生成 {ts} · 门禁全过 · draft/deprecated 已排除 · 别把这文件当规则", "",
         *misc_lines]), encoding="utf-8")
+    excl = f" / 待复审 {n_pending}" if n_pending else ""
     idx = [f"# {cfg.name} · AI 只读快照", "",
-           f"> 生成 {ts} · 快照 {len(ents)} 张（排除 draft {n_draft} / deprecated {n_dep}）"
+           f"> 生成 {ts} · 快照 {len(ents)} 张（排除 draft {n_draft}{excl} / deprecated {n_dep}）"
            f" · 每个一级系统一片，整库太大别整读 · 别把这文件当规则", "",
            "| 根 | 名称 | 类型 | 分片 |", "|---|---|---|---|"]
     idx += [f"| `{r}` | {n} | {t} | [{rel}]({rel}) |" for r, n, t, rel in shards]
@@ -391,11 +401,15 @@ def write_snapshot(cfg: Config, onto: dict) -> Path:
         idx += ["", f"无 contains 边 / 成环的卡 {len(misc)} 张 → [snapshot/_misc.md](snapshot/_misc.md)"]
     out = cfg.build / "SNAPSHOT.md"
     out.write_text("\n".join(idx) + "\n", encoding="utf-8")
+    files = ["SNAPSHOT.md", "snapshot/_misc.md", *(row[3] for row in shards)]
+    onto["meta"]["snapshot_files"] = {rel: hashlib.sha256((cfg.build / rel).read_bytes()).hexdigest()
+                                       for rel in files}
     return out
 
 
 # ---------- 五工位横幅（S6 · UI）：数字在这里算好，graph_html 渲染成静态 HTML（零 JS 零 fetch） ----------
-def _stations(cfg: Config, n_unclaimed: int, onto: dict, building: bool = False) -> dict:
+def _stations(cfg: Config, n_unclaimed: int, onto: dict, building: bool = False,
+              exclude_ids: set[str] | None = None) -> dict:
     """五工位数据全部读现成产物 / 调现成函数，不新造口径：
     ① manifest（cards 写的 raw_manifest.json）+ doc_files 计数；② 候选=manifest 汇总、待审边=review._edges 无 verdict；
     ③ 待归位=align.unplaced_rows（纯读——build 不得改写入库的 unplaced.md，复审），已对齐=外围总数−待归位；
@@ -427,8 +441,9 @@ def _stations(cfg: Config, n_unclaimed: int, onto: dict, building: bool = False)
                  and f.get("status") not in ("deprecated", "已废弃"))   # 与 unplaced 的分母同一条滤子
     snap = ""
     if building:
-        n_draft = sum(1 for e in onto["entities"] if e["status"] == "draft")
-        n_snap = len(onto["entities"]) - n_draft   # extract 已剔 deprecated（meta 里），别再扣一次（复审：横幅会比快照头部少报）
+        exclude = {str(x) for x in (exclude_ids or ())}
+        n_snap = sum(1 for e in onto["entities"]
+                     if e["status"] != "draft" and str(e["id"]) not in exclude)   # 与 SNAPSHOT.md 头部同口径
         snap = f"快照 {n_snap} 张"
     else:
         sp = cfg.build / "SNAPSHOT.md"
@@ -452,7 +467,7 @@ def _stations(cfg: Config, n_unclaimed: int, onto: dict, building: bool = False)
     }
 
 
-def write_graph(cfg: Config, onto: dict, building: bool = False) -> Path:
+def write_graph(cfg: Config, onto: dict, building: bool = False, exclude_ids: set[str] | None = None) -> Path:
     """nodes + edges for graph.html / Mermaid. Deprecated excluded."""
     # 自包含：定义 + 候选条目 + 源文片段都带上，html / Agent 读这一个文件就够
     def _def(src):
@@ -492,7 +507,8 @@ def write_graph(cfg: Config, onto: dict, building: bool = False) -> Path:
                               "needs_ocr": "需 OCR" in body})
     out = cfg.build / "graph.json"
     out.write_text(json.dumps({"name": cfg.name, "nodes": nodes, "edges": edges, "unclaimed": unclaimed,
-                               "relations": cfg.relations, "stations": _stations(cfg, len(unclaimed), onto, building)},
+                               "relations": cfg.relations,
+                               "stations": _stations(cfg, len(unclaimed), onto, building, exclude_ids)},
                               ensure_ascii=False, indent=1), encoding="utf-8")
     return out
 
@@ -511,22 +527,113 @@ def mermaid(cfg: Config, onto: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
+def publication(cfg: Config, onto: dict | None, *, pending: list[dict] | None = None,
+                require_snapshot_sync: bool = True) -> dict:
+    """发布状态：整库门禁（发布标记 + 快照完整性）不过 → ready False（Web 503）。
+    待复审卡走局部隔离：不阻断整库，但 require_snapshot_sync=True（verify）时要求
+    离线快照已同步隔离（meta.excluded_pending 覆盖全部待复审 id），否则提示重跑 build。"""
+    from . import source_review
+    meta = (onto or {}).get("meta", {})
+    if pending is None:
+        pending = source_review.pending(cfg)
+    pending_ids = sorted({str(r["id"]) for r in pending if r.get("id")})
+    def _fail(reason: str, stale: bool = False) -> dict:
+        return {"ready": False, "reason": reason, "published_at": "",
+                "pending_count": len(pending_ids), "isolated_ids": pending_ids, "snapshot_stale": stale}
+    if not meta.get("published_at") or not meta.get("snapshot_files"):
+        return _fail("尚无成功发布的版本，请维护者检查并重新运行 knowledger build")
+    try:
+        for rel, digest in meta["snapshot_files"].items():
+            if hashlib.sha256((cfg.build / rel).read_bytes()).hexdigest() != digest:
+                return _fail("快照内容已变化，请重新编译")
+    except OSError:
+        return _fail("快照文件不完整，请重新编译")
+    excluded = {str(x) for x in (meta.get("excluded_pending") or [])}
+    unisolated = [cid for cid in pending_ids if cid not in excluded]
+    restored = sorted(excluded - set(pending_ids))
+    stale = bool(unisolated or restored)
+    if require_snapshot_sync and stale:
+        msg = (f"{len(unisolated)} 张待复审卡尚未从离线快照隔离，请运行 knowledger build"
+               if unisolated else f"{len(restored)} 张卡已恢复正常但尚未重新并入离线快照，请运行 knowledger build")
+        return _fail(msg, stale=True)
+    if pending_ids:
+        return {"ready": True, "reason": f"已发布（局部隔离 {len(pending_ids)} 张待复审卡）",
+                "published_at": meta["published_at"], "pending_count": len(pending_ids),
+                "isolated_ids": pending_ids, "snapshot_stale": stale}
+    return {"ready": True, "reason": "已发布", "published_at": meta["published_at"],
+            "pending_count": 0, "isolated_ids": [], "snapshot_stale": stale}
+
+
+def published_view(onto: dict, exclude_ids: set[str] | None = None) -> dict:
+    """给普通读者展示已发布卡及两端均可见的已审关系；待复审隔离卡同样不进读者视图。"""
+    exclude = {str(x) for x in (exclude_ids or ())}
+    entities = [e for e in onto["entities"] if e["status"] == "active" and str(e["id"]) not in exclude]
+    ids = {e["id"] for e in entities}
+    edges = [ed for ed in onto["edges"] if (ed.get("review") or {}).get("verdict") == "ok"
+             and ed["from"] in ids and ed["other"] in ids
+             and (not ed.get("to") or ed["to"] in ids)]
+    return {**onto, "entities": entities, "edges": edges}
+
+
+def recall_materials(cfg: Config, onto: dict, query: str, limit: int = 8,
+                     version: str | None = None, card_id: str | None = None) -> dict:
+    result = recall(onto, query, limit, version, card_id)
+    from . import source_review
+    pending = source_review.pending(cfg)
+    state = publication(cfg, onto, pending=pending, require_snapshot_sync=False)
+    result["publication"] = state
+    pending_ids = {str(row["id"]) for row in pending}
+    for hit in result["hits"]:
+        if str(hit["id"]) in pending_ids:
+            hit["status"] = "待复审"   # agent 要分得清：来源变了，正在复审，不能当已背书材料用
+            hit["published"] = False
+        else:
+            hit["published"] = bool(state["ready"] and hit["status"] == "active")
+    prefix = ""
+    if not state["ready"]:
+        prefix = "未发布：" + state["reason"] + "。"
+    elif state["snapshot_stale"]:
+        prefix = ("提示：有待复审卡已实时隔离，离线快照请运行 knowledger build 同步更新。"
+                  if state["pending_count"] else "提示：离线快照尚未包含最新恢复的卡片，请运行 knowledger build 同步更新。")
+    elif state["pending_count"]:
+        prefix = f"提示：{state['pending_count']} 张卡待复审并已局部隔离。"
+    if prefix:
+        result["note"] = prefix + result["note"]
+    return result
+
+
+def _write_ontology(cfg: Config, onto: dict) -> None:
+    # 替换完整文件，读者不会碰到半份 JSON。
+    from uuid import uuid4
+    tmp = cfg.build / f".ontology-{uuid4().hex}.tmp"
+    try:
+        tmp.write_text(json.dumps(onto, ensure_ascii=False, indent=1), encoding="utf-8")
+        tmp.replace(cfg.build / "ontology.json")
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
 def build(cfg: Config) -> int:
     onto = extract(cfg)
     cfg.build.mkdir(exist_ok=True)
-    (cfg.build / "ontology.json").write_text(json.dumps(onto, ensure_ascii=False, indent=1), encoding="utf-8")
+    _write_ontology(cfg, onto)
     (cfg.build / "rewrite.json").write_text(json.dumps(onto["rewrite"], ensure_ascii=False, indent=1), encoding="utf-8")
-    write_graph(cfg, onto, building=True)
-    (cfg.build / "graph.mmd").write_text(mermaid(cfg, onto), encoding="utf-8")
     from .review_html import write_review_html
     write_review_html(cfg)   # graph.html 有「候选审核 →」链接，build 时一并生成免 404
     # graph.html 的五工位横幅 ④ 读 build/SNAPSHOT.md 头部，所以渲染必须等快照状态尘埃落定：
     # 过关 → 快照刚写，④ 出本轮数字；不过关 → 旧快照已删，④ 显示「未编译」（不能拿上一关的快照当现状）
     # 关 1/3/6 与 `knowledger check` 读同一张表。产物照常写出（图要能看待审项），不过关就非零退出
+    # 待复审卡不进 probs：走局部隔离（进不了快照与读者视图，但不阻断整库发布）
     probs = check(onto, cfg) + [
         f"{p.relative_to(cfg.root)}: {e}"
         # include_staging=True 与 check 同口径：有主 staging 卡的关 1/3/6 问题也要拦
         for p, f, _ in iter_cards(cfg, include_staging=True) for e in check_instance(f, cfg)]
+    from . import source_review
+    pending = source_review.pending(cfg)
+    pending_ids = sorted({str(item["id"]) for item in pending if item.get("id")})
+    exclude_set = set(pending_ids)
+    write_graph(cfg, onto, building=True, exclude_ids=exclude_set)
+    (cfg.build / "graph.mmd").write_text(mermaid(cfg, onto), encoding="utf-8")
     for p in probs:
         print(f"  ✗ {p}")
     m = onto["meta"]
@@ -537,18 +644,29 @@ def build(cfg: Config) -> int:
         from .graph_html import write_html
         write_html(cfg)
         from .map_html import write_html as write_map
-        write_map(cfg, onto)
+        write_map(cfg, {"entities": [], "edges": []})
         print(f"build：{m['cards']} 张卡 → {m['edges']} 条边 → {m['rewrite_terms']} 个 rewrite 词；{len(probs)} 个问题 → 快照未写，旧快照已删")
         print("  产物已写出但未过关（清单见上）：处理后 `knowledger check` → `knowledger build`")
         return 1
-    snap = write_snapshot(cfg, onto)
+    snap = write_snapshot(cfg, onto, exclude_ids=exclude_set)
+    m["excluded_pending"] = pending_ids
     n_draft = sum(1 for e in onto["entities"] if e["status"] == "draft")
+    n_pending = sum(1 for e in onto["entities"] if e["status"] not in ("draft", "deprecated", "已废弃")
+                    and str(e["id"]) in exclude_set)
+    excl = f" / 待复审 {n_pending}" if n_pending else ""
     print(f"build：{m['cards']} 张卡 → {m['edges']} 条边 → {m['rewrite_terms']} 个 rewrite 词；{len(probs)} 个问题")
-    print(f"快照 {len(onto['entities']) - n_draft} 张（排除 draft {n_draft} / deprecated {m['deprecated']}）→ {snap.relative_to(cfg.root)}（索引，分片在 build/snapshot/）")
+    print(f"快照 {len(onto['entities']) - n_draft - n_pending} 张（排除 draft {n_draft}{excl} / deprecated {m['deprecated']}）→ {snap.relative_to(cfg.root)}（索引，分片在 build/snapshot/）")
+    if pending_ids:
+        print(f"  ⚠ 局部隔离 {len(pending_ids)} 张待复审卡（未进入快照与读者视图）："
+              f"{'、'.join(pending_ids[:8])}{'…' if len(pending_ids) > 8 else ''}；"
+              f"负责人请通过 /tasks/ 或 knowledger refresh 复核")
     from .graph_html import write_html
     write_html(cfg)
     from .map_html import write_html as write_map
-    write_map(cfg, onto)   # 旭日图 + 树（给人看结构）
+    write_map(cfg, published_view(onto, exclude_ids=exclude_set), pending_count=len(pending_ids))
+    from zoneinfo import ZoneInfo
+    m["published_at"] = datetime.now(ZoneInfo("Asia/Shanghai")).isoformat(timespec="seconds")
+    _write_ontology(cfg, onto)
     return 0
 
 
@@ -574,6 +692,15 @@ def check_cmd(cfg: Config) -> int:
         print(f"  ✗ [过期] 卡已改但未重新 build（{len(diff_ids)} 张卡受影响）：{'、'.join(diff_ids[:8])}{'…' if len(diff_ids) > 8 else ''}")
         print("三道关：产物与当前卡片不一致，先 `knowledger build`")
         return 1
+    state = publication(cfg, onto, require_snapshot_sync=True)
+    if not state["ready"]:
+        print(f"  ✗ 未发布：{state['reason']}")
+        return 1
+    print(f"已发布 · {state['published_at']} · 快照索引和分片完整")
+    if state["pending_count"] > 0:
+        iso = state["isolated_ids"]
+        print(f"  ⚠ 已局部隔离 {state['pending_count']} 张待复审卡（未进入快照，待负责人复核）："
+              f"{'、'.join(iso[:8])}{'…' if len(iso) > 8 else ''}")
     fmap = {e["id"]: e["evidence"].get("src_sha") for e in fresh["entities"]}
     omap = {e["id"]: e["evidence"].get("src_sha") for e in onto["entities"]}
     print(f"三道关：0 个问题 · {len(onto['entities'])} 张卡 · {len(onto['edges'])} 条边")
@@ -687,8 +814,8 @@ def review_data(cfg: Config) -> dict:
     if dec_path.exists():
         try:
             decisions = _read_json(dec_path, cfg.root).get("decisions", {})
-        except GateError:
-            decisions = {}
+        except GateError as exc:
+            print(f"⚠ 无法读取审核结果，导入前请先恢复记录：{exc}")
     total = sum(len(c["candidates"]) for c in cards)
     return {"name": cfg.name, "cards": cards, "decisions": decisions, "rules": rules,
             "meta": {"cards": len(cards), "candidates": total,
@@ -702,7 +829,7 @@ def recall_cmd(cfg: Config, query: str, card_id: str | None = None) -> int:
         print("先 `knowledger build`")
         return 1
     onto = _read_json(p, cfg.root)
-    print(json.dumps(recall(onto, query, card_id=card_id), ensure_ascii=False, indent=1))
+    print(json.dumps(recall_materials(cfg, onto, query, card_id=card_id), ensure_ascii=False, indent=1))
     return 0
 
 
@@ -754,13 +881,22 @@ def drift(cfg: Config, for_agent: bool = False) -> int:
         print("先 `knowledger cards`")
         return 1
     manifest = _read_json(mp, cfg.root)
+    # 已复核的版本优先于旧扫描清单（网页可直接在 scan 后确认）。
+    reviewed = {source_of(body, cfg)[0].removeprefix("raw/") for _, card, body in iter_cards(cfg, False)
+                if card.get("type") == "Doc" and card.get("source_reviews")
+                and card.get("status") not in ("deprecated", "已废弃")}
     changed, gone = [], []
     for it in manifest["items"]:
         f = cfg.raw / it["path"]
         if not f.exists():
             gone.append(it["path"])
-        elif hashlib.sha256(f.read_bytes()).hexdigest()[:12] != it["sha"]:
+        elif it["path"] not in reviewed and hashlib.sha256(f.read_bytes()).hexdigest()[:12] != it["sha"]:
             changed.append(it["path"])
+    from .source_review import pending
+    for item in pending(cfg):
+        rel = item["src"].removeprefix("raw/")
+        if rel not in changed and rel not in gone:
+            (changed if (cfg.raw / rel).is_file() else gone).append(rel)
     for c in changed:
         print("  待重审 ← 源已变" if for_agent else f"  待重审 ← {c} 源已变")
     for g in gone:

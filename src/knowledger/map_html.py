@@ -37,24 +37,33 @@ def payload(onto: dict) -> dict:
     return {"nodes": nodes, "edges": edges}
 
 
-def write_html(cfg: Config, onto: dict | None = None) -> Path:
+def render_html(cfg: Config, onto: dict, *, pending_count: int = 0) -> str:
+    """模板 → 完整 HTML。isolated note：有待复审隔离卡时副标题里提一句（给读者的可见性）。"""
+    data = json.dumps(payload(onto), ensure_ascii=False)
+    from html import escape
+    html = TEMPLATE.read_text(encoding="utf-8")
+    from .remote import favicon_data_uri
+    html = html.replace("__CSS__", (TPL / "base.css").read_text(encoding="utf-8"))
+    html = html.replace("__NAV__", (TPL / "nav.html").read_text(encoding="utf-8"))   # 先插导航（内含 __BRAND__）
+    html = html.replace("__COMMON_JS__", (TPL / "common.js").read_text(encoding="utf-8"))
+    html = html.replace("__FAVICON__", favicon_data_uri())
+    html = html.replace("__NAME__", escape(cfg.name))
+    html = html.replace("__BRAND__", escape(cfg.name))
+    html = html.replace("__COUNT__", str(len(onto.get("entities", []))))
+    note = f" · 另有 {pending_count} 份文档待复核（已暂时隔离）" if pending_count else ""
+    html = html.replace("__ISOLATED_NOTE__", note)
+    # "</" inside a <script> block would close the script; escape it for the JSON payload
+    html = html.replace("__DATA__", data.replace("</", "<\\/"))
+    return html
+
+
+def write_html(cfg: Config, onto: dict | None = None, *, pending_count: int = 0) -> Path:
     ont: dict = onto if onto is not None else {}
     if not ont:
         try:
             ont = json.loads((cfg.build / "ontology.json").read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
             ont = {"entities": [], "edges": []}
-    data = json.dumps(payload(ont), ensure_ascii=False)
-    html = TEMPLATE.read_text(encoding="utf-8")
-    html = html.replace("__NAME__", cfg.name)
-    html = html.replace("__COUNT__", str(len(ont.get("entities", []))))
-    from .remote import favicon_data_uri
-    html = html.replace("__CSS__", (TPL / "base.css").read_text(encoding="utf-8"))
-    html = html.replace("__NAV__", (TPL / "nav.html").read_text(encoding="utf-8"))
-    html = html.replace("__COMMON_JS__", (TPL / "common.js").read_text(encoding="utf-8"))
-    html = html.replace("__FAVICON__", favicon_data_uri())
-    # "</" inside a <script> block would close the script; escape it for the JSON payload
-    html = html.replace("__DATA__", data.replace("</", "<\\/"))
     out = cfg.build / "map.html"
-    out.write_text(html, encoding="utf-8")
+    out.write_text(render_html(cfg, ont, pending_count=pending_count), encoding="utf-8")
     return out

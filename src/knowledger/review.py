@@ -563,7 +563,7 @@ def claim(cfg: Config, card: str, block: str | None, owner: str | None, by: str)
         dst.write_text(fm.dump(f, body), encoding="utf-8")
         p.unlink()
         print(f"✓ {card} 认领：owner {owner} @ {blk} → {dst.relative_to(cfg.root)}（status 仍为 draft）")
-        print("  下一步：补 ## 定义（knowledger set-definition / MCP knowledger_set_definition）→ 要建关系先 review edges → knowledger check")
+        print(f"  下一步：核对定义与关系 → knowledger activate {card} --by {owner} → knowledger check → knowledger build → knowledger verify")
         return 0
     print(f"✗ staging/ 里找不到卡 {card}")
     return 1
@@ -606,40 +606,94 @@ def activate(cfg: Config, card: str, by: str) -> int:
 
 
 def import_review(cfg: Config, file: str | None) -> int:
-    """把审核页导出的 review-decisions.json 放回 ontology/（默认取 ~/Downloads 里最新的）。
-    这一步之后 Agent 直接读文件拿裁决，「复制 Agent 指令」不再是必要步骤。"""
-    import time
-    if file:
-        cand = Path(file).expanduser()
-        if not cand.exists():
-            print(f"✗ 文件不存在: {cand}")
-            return 1
-    else:
-        files = sorted((Path.home() / "Downloads").glob("review-decisions*.json"),
-                       key=lambda p: p.stat().st_mtime)
-        if not files:
-            print("✗ Downloads 里没有 review-decisions*.json —— 先在审核页点「下载 decisions.json」")
-            return 1
-        cand = files[-1]
-    try:
-        data = json.loads(cand.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as e:
-        print(f"✗ {cand.name} 不是合法 JSON（{e}）——可能下载不完整，重下一次")
-        return 1
-    slots = data.get("decisions")
-    if not isinstance(slots, dict):
-        print(f"✗ {cand.name} 缺 decisions 字段——确认导出的是审核页的文件")
-        return 1
-    n = {"promote": 0, "skip": 0, "pending": 0}
-    for slot in slots.values():
-        for x in slot.values():
-            if isinstance(x, dict) and x.get("verdict") in n:
-                n[x["verdict"]] += 1
+    """逐条比较导出基线，整批校验后原子合并。旧版无库标识，仅允许显式指定。"""
+    import fcntl
+    import os
+    import tempfile
+    from .review_html import review_payload
+
     dst = cfg.ontology / "review-decisions.json"
-    dst.parent.mkdir(exist_ok=True)
-    dst.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
-    ago = time.strftime("%H:%M", time.localtime(cand.stat().st_mtime))
-    print(f"✓ 已导入 {cand.name}（导出于 {ago}）→ {dst.relative_to(cfg.root)}")
-    print(f"  升实例 {n['promote']} · 跳过 {n['skip']} · 待定 {n['pending']}")
-    print("  下一步：让我按 decisions 建实例卡（升实例清单），跑 check → build")
+    counts = {"promote": 0, "skip": 0, "pending": 0}
+
+    def read(path):
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(doc, dict) or doc.get("version", 1) not in (1, 2):
+            raise ValueError(f"{path.name} 版本无法识别")
+        slots = doc.get("decisions")
+        if not isinstance(slots, dict):
+            raise ValueError(f"{path.name} 缺 decisions 字段")
+        for card, slot in slots.items():
+            if not isinstance(slot, dict):
+                raise ValueError(f"{card} 裁决格式错误")
+            for n, x in slot.items():
+                if not isinstance(x, dict) or x.get("verdict") not in tuple(counts):
+                    raise ValueError(f"{card} #{n} 裁决无效")
+        return doc
+
+    def merge():
+        if file:
+            cand = Path(file).expanduser()
+        else:
+            cand = max((Path.home() / "Downloads").glob("review-decisions*.json"),
+                       key=lambda p: p.stat().st_mtime, default=None)
+            if not cand:
+                raise ValueError("Downloads 里没有 review-decisions*.json，请先在审核页下载")
+        incoming = read(cand)
+        legacy = incoming.get("version", 1) == 1
+        if legacy and not file:
+            raise ValueError("旧版无法识别所属知识库，请确认来源后用 --file 显式指定")
+        current = read(dst) if dst.exists() else {"decisions": {}}
+        data = review_payload(cfg)
+        if not legacy and incoming.get("library") != data["library"]:
+            raise ValueError("裁决来自其他知识库，请在本库重新导出")
+        candidates = {(c["id"], str(q["n"])): q for c in data["cards"] for q in c["candidates"]}
+        for card, slot in incoming["decisions"].items():
+            target = current["decisions"].setdefault(card, {})
+            for n, record in slot.items():
+                q = candidates.get((card, n))
+                label = f"{card} #{n}"
+                x = record.copy()
+                base = x.pop("base", None)
+                if not legacy:
+                    if not q or x.get("fingerprint") != q["fingerprint"] or x.get("text") != q["text"]:
+                        raise ValueError(f"{label} 候选已变化或不存在，请重新审核")
+                    if not isinstance(x.get("by"), str) or not x["by"].strip() or not x.get("at"):
+                        raise ValueError(f"{label} 缺审核人或审核时间")
+                elif q and x.get("text") and x["text"] != q["text"]:
+                    raise ValueError(f"{label} 旧版候选已变化，请重新审核")
+                if target.get(n) == x:
+                    continue  # 重复导入同一条，无需重写
+                if (legacy and n in target) or (not legacy and base != q["base"]):
+                    raise ValueError(f"{label} 裁决冲突，请重新打开审核页核对")
+                if n in target:
+                    current.setdefault("history", []).append({"card": card, "n": n, "record": target[n]})
+                target[n] = x
+                counts[x["verdict"]] += 1
+        if legacy:
+            print("⚠ 旧版裁决无法验证所属库；缺少匹配正文的记录只保留，不计入页面已裁")
+        if not sum(counts.values()):
+            return
+        current.update(version=2, library=data["library"])
+        with tempfile.NamedTemporaryFile(mode="w", dir=dst.parent, encoding="utf-8", delete=False) as tmp:
+            tmp_path = Path(tmp.name)
+        try:
+            tmp_path.write_text(json.dumps(current, ensure_ascii=False, indent=1), encoding="utf-8")
+            tmp_path.replace(dst)
+        finally:
+            tmp_path.unlink(missing_ok=True)
+
+    try:
+        dst.parent.mkdir(exist_ok=True)
+        fd = os.open(dst.parent, os.O_RDONLY)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            merge()
+        finally:
+            os.close(fd)
+    except (OSError, ValueError) as exc:
+        print(f"✗ 未导入，原记录不变：{exc}")
+        return 1
+    print(f"✓ 合并 {sum(counts.values())} 条 → {dst.relative_to(cfg.root)}")
+    print(f"  升实例 {counts['promote']} · 跳过 {counts['skip']} · 待定 {counts['pending']}")
+    print("  下一步：重新打开审核页核对，再让 Agent 按升实例清单建卡")
     return 0

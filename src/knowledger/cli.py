@@ -9,7 +9,7 @@ from pathlib import Path
 from . import __version__
 from . import assets
 from . import compile as C
-from . import align, core, ingest, review
+from . import align, core, ingest, review, source_review
 from .config import ConfigError, load as load_cfg
 
 TEMPLATES = Path(__file__).parent / "templates"
@@ -168,6 +168,11 @@ def main(argv: list[str] | None = None) -> int:
     q.add_argument("query", nargs="?", default=None)
     q.add_argument("--id", dest="card_id", help="卡 id，如 F-124：返回该卡 + 定义 + 层级路径 + 一跳邻居边")
     q.set_defaults(fn=_recall)
+    refresh = sp.add_parser("refresh", help="查看源文变更，带 --revision 和 --by 确认并重建")
+    refresh.add_argument("card")
+    refresh.add_argument("--by")
+    refresh.add_argument("--revision")
+    refresh.set_defaults(fn=lambda a: source_review.command(load_cfg(), a))
     sp.add_parser("drift", help="哪些源文档变了 → 待重审").set_defaults(fn=lambda x: C.drift(load_cfg()))
     sp.add_parser("assets", help="生成资产台账 → build/ASSETS.md（聚合/完整性/覆盖度矩阵，人看）").set_defaults(
         fn=lambda a: assets.run(load_cfg()))

@@ -195,15 +195,28 @@ def _tpl(name: str) -> str:
 
 
 def page(name: str, **kw) -> str:
-    """渲染页面模板：__CSS__ / __NAV__ / __COMMON_JS__ / __FAVICON__ 等占位。"""
+    """渲染页面模板：__CSS__ / __NAV__ / __COMMON_JS__ / __FAVICON__ / __BRAND__ 等占位。"""
+    from html import escape
     html = _tpl(name)
     html = html.replace("__CSS__", _tpl("base.css"))
     html = html.replace("__NAV__", _tpl("nav.html"))
     html = html.replace("__COMMON_JS__", _tpl("common.js"))
     html = html.replace("__FAVICON__", favicon_data_uri())
+    kw.setdefault("BRAND", "knowledger")
     for k, v in kw.items():
-        html = html.replace("__" + k + "__", v)
+        html = html.replace("__" + k + "__", escape(str(v)) if k == "BRAND" else v)
     return html
+
+
+def _brand(root) -> str:
+    """多实例品牌名：库配置里的 name；读不到回落 knowledger（不能让一个坏配置挡住页面）。"""
+    if not root:
+        return "knowledger"
+    try:
+        from .config import load
+        return load(Path(root)).name
+    except Exception:
+        return "knowledger"
 
 
 def favicon_data_uri() -> str:
@@ -285,7 +298,7 @@ def admin_app(store: TokenStore, admin_token: str, public_url: str = "", secure_
     async def index(request):
         # 每次内容变更 → 版本号变 → 浏览器一定拿到新页面（绕开旧缓存）
         import hashlib
-        html = page("admin.html")
+        html = page("admin.html", BRAND=_brand(kb_root))
         ver = hashlib.sha256(html.encode("utf-8")).hexdigest()[:8]
         if request.query_params.get("v") != ver:
             from starlette.responses import RedirectResponse
@@ -433,22 +446,35 @@ def search_app(store: TokenStore, admin_token: str, kb_root, public_url: str = "
     from starlette.routing import Route
 
     root = Path(kb_root)
+    brand = _brand(root)
     onto_cache: dict = {"mtime": 0.0, "data": None}
 
     def _onto():
-        """读 build/ontology.json（按 mtime 缓存；编译产物不在就直接说没编译）。"""
+        """本体按版本缓存（缓存原始 ontology.json，读者视图每次现算）：
+        待复审卡实时隔离（published_view 排除），快照不同步不拦 Web（只在 verify 时拦）。"""
         import json
+        from . import compile as C
+        from . import source_review
+        from .config import ConfigError, load
         p = root / "build" / "ontology.json"
-        if not p.exists():
-            return None
-        mtime = p.stat().st_mtime
-        if onto_cache["data"] is None or onto_cache["mtime"] != mtime:
-            onto_cache["mtime"] = mtime
-            try:
-                onto_cache["data"] = json.loads(p.read_text(encoding="utf-8"))
-            except (OSError, json.JSONDecodeError):
-                onto_cache["data"] = None
-        return onto_cache["data"]
+        try:
+            st = p.stat()
+            key = (st.st_ino, st.st_mtime_ns)
+            if onto_cache["mtime"] != key:
+                onto_cache.update(mtime=key, data=json.loads(p.read_text(encoding="utf-8")))
+            raw = onto_cache["data"]
+            cfg = load(root)
+            pending = source_review.pending(cfg)
+            state = C.publication(cfg, raw, pending=pending, require_snapshot_sync=False)
+            if not state["ready"]:
+                return None, state
+            pending_map = {str(r["id"]): r for r in pending if r.get("id")}
+            return {**C.published_view(raw, exclude_ids=set(pending_map)),
+                    "publication": state, "_pending_map": pending_map, "_cfg": cfg}, None
+        except (OSError, ValueError, KeyError, TypeError, ConfigError, C.GateError) as exc:
+            import logging
+            logging.getLogger(__name__).warning("无法读取发布状态：%s", exc)
+            return None, {"ready": False, "reason": "无法读取发布版本，请联系维护者检查并重新编译", "published_at": ""}
 
     def _raw_path(rel: str):
         """raw 相对路径 → 绝对路径；越界（../）一律拒绝。"""
@@ -534,7 +560,7 @@ def search_app(store: TokenStore, admin_token: str, kb_root, public_url: str = "
         return None
 
     async def index(request):
-        html = page("search.html")
+        html = page("search.html", BRAND=brand)
         ver = hashlib.sha256(html.encode("utf-8")).hexdigest()[:8]
         if request.query_params.get("v") != ver:
             from starlette.responses import RedirectResponse
@@ -601,34 +627,48 @@ def search_app(store: TokenStore, admin_token: str, kb_root, public_url: str = "
         return {"roots": [node(r) for r in roots], "total": len(ents)}
 
     async def map_page(request):
-        """结构图（旭日 + 树）：登录后看，产物是 build/map.html（build 时生成）。"""
+        """结构图（旭日 + 树）：登录后看。快照与发布同步时读产物 build/map.html；
+        有待复审卡尚未隔离进快照（或产物缺失）→ 现渲染实时隔离版，读者永远看不到待隔离卡。"""
         if not _token_of(request):
             return JSONResponse({"error": "未登录或 token 已被撤销"}, status_code=401)
-        p = root / "build" / "map.html"
-        if not p.exists():
-            return HTMLResponse("<p style='font:15px/1.6 -apple-system,sans-serif;padding:2rem'>"
-                                "结构图还没生成：服务器上跑一次 <code>knowledger build</code>。</p>",
+        onto, error = _onto()
+        if error:
+            from html import escape
+            reason = escape(error["reason"])
+            return HTMLResponse(f"<p>结构图暂不可用。{reason}。</p><a href='/search/'>回到检索</a>",
                                 status_code=503)
+        p = root / "build" / "map.html"
+        if onto["publication"]["snapshot_stale"] or not p.exists():
+            from . import map_html
+            return HTMLResponse(map_html.render_html(onto["_cfg"], onto,
+                                                     pending_count=onto["publication"]["pending_count"]))
         return HTMLResponse(p.read_text(encoding="utf-8"))
 
     async def api_tree(request):
         if not _token_of(request):
             return JSONResponse({"error": "未登录或 token 已被撤销"}, status_code=401)
-        onto = _onto()
-        if onto is None:
-            return JSONResponse({"error": "知识库还没编译快照"}, status_code=503)
-        return JSONResponse(_tree(onto))
+        onto, error = _onto()
+        if error:
+            return JSONResponse({"error": error["reason"], "publication": error}, status_code=503)
+        return JSONResponse({**_tree(onto), "publication": onto["publication"]})
 
     async def api_card(request):
         if not _token_of(request):
             return JSONResponse({"error": "未登录或 token 已被撤销"}, status_code=401)
-        onto = _onto()
-        if onto is None:
-            return JSONResponse({"error": "知识库还没编译快照"}, status_code=503)
+        onto, error = _onto()
+        if error:
+            return JSONResponse({"error": error["reason"], "publication": error}, status_code=503)
         cid = request.query_params.get("id", "")
         ents = {e["id"]: e for e in onto["entities"]}
         e = ents.get(cid)
         if e is None:
+            row = onto.get("_pending_map", {}).get(cid)
+            if row:
+                return JSONResponse({
+                    "error": f"该卡（{cid}）因{row['reason']}正在复审中，已暂时隔离，暂不作为可信依据展示。"
+                             f"请联系负责人 {row.get('owner') or '维护者'} 前往「维护待办」处理。",
+                    "isolated": True, "card_id": cid, "reason": row["reason"],
+                    "owner": row.get("owner") or "", "publication": onto["publication"]}, status_code=409)
             return JSONResponse({"error": "没找到这张卡"}, status_code=404)
         parent, children, rels = None, [], []
         for ed in onto.get("edges", []):
@@ -665,7 +705,7 @@ def search_app(store: TokenStore, admin_token: str, kb_root, public_url: str = "
                 card["raw_from"] = "none"
                 card["raw_note"] = ("这张卡来自核心表导入，没有单一源文档"
                                     " —— 内容以「定义」与「术语」为准。")
-        return JSONResponse({"card": card, "parent": parent, "children": children, "edges": rels})
+        return JSONResponse({"publication": onto["publication"], "card": card, "parent": parent, "children": children, "edges": rels})
 
     async def api_raw(request):
         """原文全文：按相对路径读 raw/ 下的文件（登录后）。
@@ -703,16 +743,71 @@ def search_app(store: TokenStore, admin_token: str, kb_root, public_url: str = "
         q = str(body.get("q") or "").strip()
         if not q:
             return JSONResponse({"error": "搜什么？"}, status_code=400)
-        onto = _onto()
-        if onto is None:
-            return JSONResponse({"error": "知识库还没编译快照（服务器上跑一次 knowledger build）"}, status_code=503)
+        onto, error = _onto()
+        if error:
+            return JSONResponse({"error": error["reason"], "publication": error}, status_code=503)
         from . import compile as C
         res = C.recall(onto, q, limit=int(body.get("limit") or 12))
+        res["publication"] = onto["publication"]
         import json as _json
         from starlette.responses import Response
         return Response(_json.dumps(res, ensure_ascii=False), media_type="application/json")
 
+    async def tasks_page(request):
+        return HTMLResponse(page("tasks.html", BRAND=brand), headers={"Cache-Control": "no-store"})
+
+    async def task_api(request):
+        import logging
+
+        from starlette.concurrency import run_in_threadpool
+
+        from . import source_review
+        from .config import ConfigError, load
+        from .core import GateError
+
+        tok = _token_of(request)
+        if not tok:
+            return JSONResponse({"error": "未登录"}, status_code=401)
+        hit = store.find(tok)
+        name, role = (hit.name, hit.role) if hit else ("管理员", "admin")
+        action = request.url.path.rsplit("/", 1)[-1]
+        if action != "list" and role != FULL_ROLE:
+            return JSONResponse({"error": "请使用负责人的具名可写令牌"}, status_code=403)
+        try:
+            cfg = load(root)
+            if action == "list":
+                result = await run_in_threadpool(source_review.dashboard, cfg, name, role)
+            elif action == "preview":
+                result = await run_in_threadpool(source_review.preview, cfg, request.query_params.get("id"), name)
+            else:
+                if request.headers.get("content-type", "").split(";")[0] != "application/json":
+                    return JSONResponse({"error": "请提交 JSON"}, status_code=415)
+                body = await request.json()
+                if not isinstance(body, dict) or not body.get("id") or not body.get("revision"):
+                    return JSONResponse({"error": "缺少卡号或预览版本"}, status_code=400)
+                rc = await run_in_threadpool(source_review.confirm, cfg, body["id"], name, body["revision"])
+                state = (await run_in_threadpool(source_review.dashboard, cfg, name, role))["publication"]
+                status = await run_in_threadpool(source_review.status_of, cfg, str(body["id"]))
+                if rc or not state["ready"]:
+                    note = "来源已确认。本轮尚未发布，请查看待办与构建日志。"
+                elif status == "draft":
+                    note = "来源已确认。构建完成，当前仍为草稿，需激活后才会对读者展示。"
+                else:
+                    extra = f"（另有 {state['pending_count']} 张卡待复审已隔离）" if state.get("pending_count") else ""
+                    note = "来源已确认。已重新发布并恢复展示。" + extra
+                result = {"publication": state, "message": note}
+        except GateError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=409)
+        except (OSError, ValueError, ConfigError):
+            logging.getLogger(__name__).exception("读取或更新复审任务失败")
+            return JSONResponse({"error": "无法完成操作，请刷新待办并请维护者检查日志"}, status_code=500)
+        return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
     return Starlette(routes=[
+        Route("/tasks/", endpoint=tasks_page),
+        Route("/tasks/api/list", endpoint=task_api),
+        Route("/tasks/api/preview", endpoint=task_api),
+        Route("/tasks/api/confirm", endpoint=task_api, methods=["POST"]),
         Route("/search", endpoint=index),
         Route("/search/", endpoint=index),
         Route("/search/api/login", endpoint=api_login, methods=["POST"]),

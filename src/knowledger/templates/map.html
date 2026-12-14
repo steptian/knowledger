@@ -37,7 +37,7 @@ __NAV__
   <div class="row" style="margin-bottom:.6rem">
     <div>
       <h1 style="font-size:20px">结构图</h1>
-      <p class="sub">__COUNT__ 张卡的层级结构 · 点扇区逐层下钻，点名字看详情与原文</p>
+      <p class="sub">已发布 __COUNT__ 张卡__ISOLATED_NOTE__ · 仅显示已审核的层级关系 · 点扇区逐层下钻，点名字看详情与原文</p>
     </div>
     <span class="spacer"></span>
     <button class="ghost mini" id="tabSun" type="button">旭日图</button>
@@ -248,7 +248,7 @@ async function openCard(id){
     body.appendChild(el('h3', {text: c.name}));
     const meta = el('div', {cls:'hint'});
     meta.appendChild(el('span', {cls:'badge type', text: c.type||''}));
-    meta.appendChild(el('span', {text:' ' + c.id + ' · owner ' + (c.owner||'') + ' · ' + (c.block||'')}));
+    meta.appendChild(el('span', {text:' ' + c.id + ' · 负责人 ' + (c.owner||'未指定') + ' · ' + (c.block||'') + ' · 已发布'}));
     body.appendChild(meta);
     if(c.definition) body.appendChild(el('div', {cls:'defbox', text: c.definition}));
     const dl = el('dl', {cls:'kv'});
@@ -258,7 +258,12 @@ async function openCard(id){
       if(v instanceof Node) dd.appendChild(v); else dd.textContent = String(v == null ? '' : v);
       dl.appendChild(dd);
     }
-    kv('来源', el('span', {text: (c.sources||[]).map(x => x.doc||'').join('、') || '—'}));
+    kv('发布时间', (d.publication.published_at||'').replace('T',' '));
+    if(c.source_review) kv('来源复核', c.source_review.by+' · '+c.source_review.at.replace('T',' '));
+    kv('来源', c.src || (c.sources||[]).map(x => x.doc||'').join('、') || '—');
+    const report = '请核对「'+c.name+'」 ('+c.id+')，负责人 '+(c.owner||'待分配')+
+      '，发布于 '+d.publication.published_at+'。来源 '+(c.src||'见卡片')+'。疑问：';
+    kv('发现问题', el('button',{cls:'ghost mini',text:'复制纠错信息',onclick:()=>copyText(report,'纠错信息，请补充疑问后交给负责人')}));
     if(d.parent){
       const a = el('a', {text: d.parent.name});
       a.addEventListener('click', e => { e.preventDefault(); openCard(d.parent.id); });
@@ -307,8 +312,10 @@ function fillRaw(container, c){
     const dl = fromFile ? el('a', {cls:'ghost mini', text:'下载原件',
       href:'/search/api/raw?path=' + encodeURIComponent(c.src||'') + '&download=1'}) : null;
     if(dl){ dl.setAttribute('target','_blank'); dl.setAttribute('rel','noopener'); dl.style.textDecoration='none'; }
+    const cp = el('button', {cls:'ghost mini', text:'复制卡 id'});
+    cp.addEventListener('click', () => copyText(c.id, ' 卡 id'));
     if(btn) row.appendChild(btn);
-    if(dl) row.appendChild(dl);
+    if(dl) row.appendChild(dl); row.appendChild(cp);
     box.appendChild(row);
   }else{
     box.appendChild(el('p', {cls:'hint', text: c.raw_note}));

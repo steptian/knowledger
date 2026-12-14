@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>正也知识库 · 检索</title>
+<title>__BRAND__ · 检索</title>
 <link rel="icon" type="image/svg+xml" href="__FAVICON__">
 <style>__CSS__</style>
 </head>
@@ -38,7 +38,7 @@ __NAV__
       <button onclick="doSearch()">搜索</button>
       <button class="ghost" onclick="switchTab('browse')">翻目录</button>
     </div>
-    <p class="hint" id="tipLine">搜不到？切到「浏览全库」按系统翻，或换个说法（试试功能全名）。</p>
+    <p class="hint" id="tipLine">仅展示已发布内容。搜不到？切到「浏览全库」按系统翻，或换个说法（试试功能全名）。</p>
   </div>
 
   <div id="summary" class="hint" style="margin:1.1rem 0 .4rem"></div>
@@ -101,6 +101,16 @@ function renderRecent(){
   $('recentWrap').classList.toggle('hide', !r.length);
 }
 
+function setTip(p){
+  const tip = $('tipLine');
+  tip.replaceChildren();
+  if(p && p.pending_count > 0){
+    tip.appendChild(el('span', {text: '已发布 · ' + (p.published_at||'').replace('T',' ') + ' · 另有 ' + p.pending_count + ' 份文档待复核（已暂时隔离，不影响其余内容） '}));
+    tip.appendChild(el('a', {href: '/tasks/', text: '查看待办'}));
+  } else {
+    tip.appendChild(el('span', {text: '已发布 · ' + ((p && p.published_at) || '').replace('T',' ') + ' · 仅显示已审核的关系'}));
+  }
+}
 async function doSearch(){
   const q = $('q').value.trim();
   if(!q) return;
@@ -110,6 +120,7 @@ async function doSearch(){
   $('box').replaceChildren(el('div',{cls:'skeleton'}), el('div',{cls:'skeleton'}), el('div',{cls:'skeleton'}));
   try{
     const d = await api('/search/api/query', {method:'POST', body: JSON.stringify({q})});
+    setTip(d.publication);
     const hits = d.hits || [];
     if(!hits.length){
       $('summary').textContent = '';
@@ -118,7 +129,7 @@ async function doSearch(){
     }
     $('summary').textContent = '共 ' + hits.length + ' 条结果（关键词：' + q + '）';
     const grid = el('div');
-    grid.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fill,minmax(430px,1fr));gap:.8rem;align-items:start';
+    grid.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,430px),1fr));gap:.8rem;align-items:start';
     hits.forEach(h => {
       const card = el('div', {cls:'card hit', 'data-goto': h.id});
       card.title = '点击看详情';
@@ -126,7 +137,7 @@ async function doSearch(){
       const meta = el('div', {cls:'meta'});
       meta.appendChild(el('span', {cls:'badge type', text: h.type || ''}));
       meta.appendChild(el('span', {text: h.path || h.id}));
-      meta.appendChild(el('span', {text: 'owner ' + (h.owner || '')}));
+      meta.appendChild(el('span', {text: '负责人 ' + (h.owner || '未指定')}));
       const idTag = el('span', {cls:'t', text: h.id, title: h.id});
       idTag.style.opacity = '.65';
       meta.appendChild(idTag);
@@ -138,6 +149,7 @@ async function doSearch(){
     });
     $('box').replaceChildren(grid);
   }catch(e){
+    $('tipLine').textContent = '';
     $('summary').textContent = '';
     $('box').replaceChildren(el('div',{cls:'card empty', text:'搜索失败：' + e.message}));
   }
@@ -153,12 +165,18 @@ function fillTree(node, parent){
 async function loadTree(){
   try{
     const d = await api('/search/api/tree');
+    setTip(d.publication);
     treeCache = {};
-    d.roots.forEach(fillTree);
+    d.roots.forEach(root => fillTree(root, null));
     $('treeHint').textContent = '共 ' + d.total + ' 张卡 · 点 ▸ 展开，点名字看详情';
     $('tree').replaceChildren();
     d.roots.forEach(r => $('tree').appendChild(treeNode(r.id, 0)));
-  }catch(e){ $('treeHint').textContent = '加载失败：' + e.message; }
+  }catch(e){
+    treeCache = {};
+    $('tree').replaceChildren();
+    $('tipLine').textContent = '';
+    $('treeHint').textContent = '加载失败：' + e.message;
+  }
 }
 function treeNode(id){
   const d = treeCache[id] || {};
@@ -199,7 +217,7 @@ function switchTab(t){
   $('box').classList.toggle('hide', t!=='search');
   $('summary').classList.toggle('hide', t!=='search');
   $('treeBox').classList.toggle('hide', t!=='browse');
-  if(t==='browse' && !Object.keys(treeCache).length) loadTree();
+  if(t==='browse') loadTree();
 }
 
 /* ---------- 卡片详情 ---------- */
@@ -214,7 +232,7 @@ async function openCard(id, modal){
     body.appendChild(el('h3', {text: c.name}));
     const meta = el('div', {cls:'hint'});
     meta.appendChild(el('span', {cls:'badge type', text: c.type||''}));
-    meta.appendChild(el('span', {text:' ' + c.id + ' · owner ' + (c.owner||'') + ' · ' + (c.block||'') + ' · ' + (c.status||'')}));
+    meta.appendChild(el('span', {text:' ' + c.id + ' · 负责人 ' + (c.owner||'未指定') + ' · ' + (c.block||'') + ' · 已发布'}));
     body.appendChild(meta);
     if(c.definition) body.appendChild(el('div', {cls:'defbox', text: c.definition}));
     const dl = el('dl', {cls:'kv'});
@@ -224,7 +242,12 @@ async function openCard(id, modal){
       if(v instanceof Node) dd.appendChild(v); else dd.textContent = String(v == null ? '' : v);
       dl.appendChild(dd);
     }
-    kv('来源', el('span', {text: (c.sources||[]).map(x => x.doc||'').join('、') || '—'}));
+    kv('发布时间', d.publication.published_at.replace('T',' '));
+    if(c.source_review) kv('来源复核', c.source_review.by+' · '+c.source_review.at.replace('T',' '));
+    kv('来源', c.src || (c.sources||[]).map(x => x.doc||'').join('、') || '—');
+    const report = '请核对「'+c.name+'」 ('+c.id+')，负责人 '+(c.owner||'待分配')+
+      '，发布于 '+d.publication.published_at+'。来源 '+(c.src||'见卡片')+'。疑问：';
+    kv('发现问题', el('button',{cls:'ghost mini',text:'复制纠错信息',onclick:()=>copyText(report,'纠错信息，请补充疑问后交给负责人')}));
     if(d.parent){
       const a = el('a', {text: d.parent.name});
       a.addEventListener('click', e => { e.preventDefault(); openCard(d.parent.id, true); });

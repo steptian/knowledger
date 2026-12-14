@@ -79,7 +79,7 @@ def knowledger_recall(query: str, limit: int = 8, version: str | None = None,
     c = cfg()
     p = c.build / "ontology.json"
     onto = C._read_json(p, c.root) if p.exists() else C.extract(c)
-    return json.dumps(C.recall(onto, query, limit, version, card_id), ensure_ascii=False)
+    return json.dumps(C.recall_materials(c, onto, query, limit, version, card_id), ensure_ascii=False)
 
 
 @mcp.tool()
@@ -92,7 +92,11 @@ def knowledger_get(card_id: str) -> str:
     c = cfg()
     for p, f, body in ingest.iter_cards(c, include_staging=True):
         if f.get("id") == card_id:
-            return _ok(path=str(p.relative_to(c.root)), frontmatter=f, body=body)
+            from .source_review import pending
+            needs_review = any(item["id"] == card_id for item in pending(c))
+            return _ok(path=str(p.relative_to(c.root)), frontmatter=f, body=body,
+                       needs_review=needs_review,
+                       note="来源待复审，请勿引用" if needs_review else "工作区卡片，发布状态请查 knowledger_recall")
     return _err(f"找不到卡 {card_id}")
 
 

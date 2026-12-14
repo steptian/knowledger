@@ -80,12 +80,14 @@ kbd{border:1px solid var(--line2);border-bottom-width:2px;border-radius:5px;padd
 <nav id="side"><h1>__NAME__</h1><div id="cards"></div></nav>
 <div id="main">
   <div id="top">
+    <label>审核人 <input id="by" size="12" placeholder="填写姓名"></label>
+    <button onclick="undoLast()">撤销上一步</button>
     <span id="prog"></span>
     <button id="modebtn" onclick="setMode(mode==='focus'?'batch':'focus')"></button>
     <span id="fbtns">
       <span id="filters"></span>
       <button id="passall" title="把当前未裁的全部记为「升实例」（已裁的不动）">全部升实例</button>
-      <button id="dl">下载 decisions.json</button>
+      <button id="dl">下载本地裁决</button>
       <button id="cp">复制 Agent 指令</button>
     </span>
   </div>
@@ -96,22 +98,74 @@ kbd{border:1px solid var(--line2);border-bottom-width:2px;border-radius:5px;padd
 </div>
 <script>
 const DATA = __DATA__;
-const LS = "knowledger-review";
-// 本地未落盘的裁决（页面刷新不丢）；文件里的 decisions 是基线，localStorage 优先
+const LS = "knowledger-review:v2:"+DATA.library;
 const local = JSON.parse(localStorage.getItem(LS) || "{}");
-let curQ = null;   // 当前条目（render 时赋值）；撤销链接走全局函数，避免 javascript:URI 引用局部作用域
-function decide(card, n, v, text, reason){
-  if(v===null){ if(local[card]) delete local[card][n]; }
-  else { (local[card]=local[card]||{})[n]={verdict:v, text:text||"", reason:reason||"", by:"step@page", at:new Date().toISOString()}; }
-  clean(); localStorage.setItem(LS, JSON.stringify(local)); render(); }
-function undoCur(){ if(curQ) decide(curQ.card, curQ.n, null); }
-function clean(){ for(const c in local){ if(!local[c]||!Object.keys(local[c]).length) delete local[c]; } }
-function verdict(card,n){ return (local[card]&&local[card][n]) ? local[card][n].verdict : ((DATA.decisions[card]||{})[n]||{}).verdict||null; }
-const DEC_REASON = (card,n)=> ((local[card]&&local[card][n])||{}).reason || ((DATA.decisions[card]||{})[n]||{}).reason||"";
+const actions = [];
+let curQ = null;
+function save(){
+  localStorage.setItem(LS, JSON.stringify(local));
+  render();
+}
+function decideMany(items, verdict, reason=""){
+  const field = document.getElementById("by");
+  const by = field.value.trim();
+  if(!by){ alert("请先填写审核人姓名"); field.focus(); return; }
+  const at = new Date().toISOString();
+  actions.push(items.map(q=>[q,local[q.card]?.[q.n]]));
+  for(const q of items){
+    const {card,n,text,fingerprint,base}=q;
+    (local[card] ||= {})[n]={verdict,text,fingerprint,base,reason,by,at};
+  }
+  save();
+}
+function removeLocal(card,n){
+  if(local[card]) delete local[card][n];
+  if(local[card] && !Object.keys(local[card]).length) delete local[card];
+}
+function undoCur(){
+  if(!curQ) return;
+  const {card,n}=curQ;
+  actions.push([[curQ,local[card]?.[n]]]);
+  removeLocal(card,n);
+  save();
+}
+function undoLast(){
+  const last=actions.pop();
+  if(!last){ alert("本次打开后没有可撤销的操作"); return; }
+  for(const [q,prev] of last){
+    if(prev) (local[q.card] ||= {})[q.n]=prev;
+    else removeLocal(q.card,q.n);
+  }
+  const [q]=last[0];
+  if(!filtered().includes(q)) filter="all";
+  cur=filtered().indexOf(q);
+  save();
+}
+function record(card,n){return local[card]?.[n] || DATA.decisions[card]?.[n];}
+function verdict(card,n){return record(card,n)?.verdict || null;}
+const DEC_REASON = (card,n)=>record(card,n)?.reason || "";
 
 // 队列：未裁在前；• 先于 §；同级按卡分组
 const Q = [];
 for(const c of DATA.cards) for(const x of c.candidates) Q.push({card:c.id, cardName:c.name, block:c.block, status:c.status, ...x});
+// 已落盘的旧版须正文一致。无证据或已变化的裁决重回未裁，保留磁盘原记录。
+for(const q of Q){
+  const old=DATA.decisions[q.card]?.[q.n];
+  if(old && (old.text!==q.text || (old.fingerprint && old.fingerprint!==q.fingerprint))){
+    q.stale=true;
+    delete DATA.decisions[q.card][q.n];
+  }
+}
+const index = new Map(Q.map(q=>[JSON.stringify([q.card,String(q.n)]),q]));
+let conflicts=0;
+for(const card in local) for(const n in local[card]){
+  const q=index.get(JSON.stringify([card,n])), x=local[card][n];
+  if(!q || x.fingerprint!==q.fingerprint || x.base!==q.base){
+    if(DATA.decisions[card]?.[n]?.at!==x.at) conflicts++;
+    removeLocal(card,n);
+  }
+}
+if(conflicts) alert(conflicts+" 条本地裁决对应的候选或基线已改变，未套用。请核对后重审。");
 const rank = q => (verdict(q.card,q.n)?1:0)*10 + (q.mark==="•"?0:1);
 Q.sort((a,b)=>rank(a)-rank(b)|| a.card.localeCompare(b.card) || a.n-b.n);
 let cur = 0, filter = "open", mode = "focus";   // filter: all|open|promote|skip|pending · mode: focus|batch
@@ -173,9 +227,9 @@ function renderBatch(fq, s){
 function renderFocus(fq, s){
   const q = curQ;
   const b = document.getElementById("body");
-  if(!q){ b.innerHTML = `<div id="end">${s.done===s.total&&s.total?"全部裁决完成 ✓ 下一步：下载 decisions.json 放回 ontology/ ，然后让 Agent 处理升实例清单":"没有候选条目"}</div>`; return; }
+  if(!q){ b.innerHTML = `<div id="end">${s.done===s.total&&s.total?"全部裁决完成 ✓ 下一步：下载本地裁决 并运行 knowledger review import，核对后交给 Agent":"没有候选条目"}</div>`; return; }
   const v = verdict(q.card,q.n);
-  const stale = v && (local[q.card]&&local[q.card][q.n]&&local[q.card][q.n].text ? local[q.card][q.n].text!==q.text : ((DATA.decisions[q.card]||{})[q.n]||{}).text ? ((DATA.decisions[q.card]||{})[q.n].text!==q.text) : false);
+  const stale = !v && q.stale;
   // 参照 1：父章节面包屑（这条属于哪个章节）
   const crumb = q.section ? `<div id="crumb">${esc(q.section)}</div>` : "";
   // 参照 2：硬规则命中（医疗判读安全网，命中才显示）
@@ -198,7 +252,7 @@ function renderFocus(fq, s){
     <div id="meta">卡 ${esc(q.card)} · 候选 #${q.n} · 正文第 ${q.line} 行${stale?` · <span class="warn">⚠ 候选文本已变，旧裁决可能失配，请重裁</span>`:""}</div>
     <div id="ctx">${esc((q.ctx||[]).join("\n")).replace(esc(q.text), `<span class="hl">${esc(q.text)}</span>`)}</div>
     <div id="near">${near}</div>
-    <div id="verdict">${v?`<span class="v ${v}">${{promote:"升实例",skip:"跳过",pending:"待定"}[v]}</span>${reason} <a href="javascript:undoCur()" style="color:var(--fg3)">撤销</a> <a href="javascript:noteCur()" style="color:var(--fg3)">备注</a>`:`<span style="color:var(--fg3)">按 <kbd>1</kbd> 升实例 / <kbd>0</kbd> 跳过 / <kbd>?</kbd> 待定 / <kbd>b</kbd> 备注</span>`}</div></div>`;
+    <div id="verdict">${v?`<span class="v ${v}">${{promote:"升实例",skip:"跳过",pending:"待定"}[v]}</span>${reason} ${esc(record(q.card,q.n).by || "审核人未记录")} ${local[q.card]?.[q.n]?'<a href="javascript:undoCur()" style="color:var(--fg3)">还原本条</a>':""} <a href="javascript:noteCur()" style="color:var(--fg3)">备注</a>`:`<span style="color:var(--fg3)">按 <kbd>1</kbd> 升实例 / <kbd>0</kbd> 跳过 / <kbd>?</kbd> 待定 / <kbd>b</kbd> 备注</span>`}</div></div>`;
 }
 function jumpTo(card, n){ const i = filtered().findIndex(q=>q.card===card && q.n===n); if(i>=0){ cur=i; render(); } }
 function noteCur(){
@@ -206,36 +260,31 @@ function noteCur(){
   const r = prompt("备注（写入 decisions 的 reason，可空）：", DEC_REASON(q.card,q.n));
   if(r === null) return;
   const v = verdict(q.card,q.n) || "pending";
-  (local[q.card]=local[q.card]||{})[q.n] = {verdict:v, text:q.text||"", reason:r||"", by:"step@page", at:new Date().toISOString()};
-  localStorage.setItem(LS, JSON.stringify(local)); render();
+  decideMany([q],v,r);
 }
 function setMode(m){ mode=m; cur=0; render(); }
 function esc(s){return (s||"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;")}
 function move(d){ const f=filtered(); cur=Math.max(0,Math.min(f.length-1,cur+d)); render(); }
 function jumpCard(id){ const i=filtered().findIndex(q=>q.card===id); if(i>=0){cur=i;render();} }
 function download(){
-  const merged = JSON.parse(JSON.stringify(DATA.decisions));
-  const ids = new Set(DATA.cards.map(c=>c.id));
-  for(const c of Object.keys(merged)) if(!ids.has(c)) delete merged[c];   // 已换 id 的孤儿键不再随导出流转
-  for(const c in local) for(const n in local[c]) { merged[c]=merged[c]||{}; merged[c][n]=local[c][n]; }
-  const blob = new Blob([JSON.stringify({version:1, generated_at:new Date().toISOString(), decisions:merged},null,1)],{type:"application/json"});
+  if(!Object.keys(local).length){alert("没有待导入的本地裁决");return;}
+  const blob = new Blob([JSON.stringify({version:2,library:DATA.library,generated_at:new Date().toISOString(),decisions:local},null,1)],{type:"application/json"});
   const a=document.createElement("a"); a.href=URL.createObjectURL(blob); a.download="review-decisions.json"; a.click();
-  this.textContent="已下载 → 放回 ontology/ 后点我清本地"; this.onclick=()=>{ localStorage.removeItem(LS); location.reload(); };
+  setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+  this.textContent="重新下载 · 导入请运行 knowledger review import";
 }
 function copyAgent(){
   const ps=[]; for(const q of Q) if(verdict(q.card,q.n)==="promote") ps.push(q);
   if(!ps.length){ alert("还没有「升实例」的裁决"); return; }
-  const txt = "以下候选已由我裁决为「升实例」，逐条处理：给我看该条在源文档的小节全文，按 knowledger add 的格式建实例卡（type 按内容判断 Product/Playbook/Doc，owner: step），建完给我清单确认，然后 knowledger check && knowledger build。\\n\\n" +
+  const txt = "以下候选已由我裁决为「升实例」，逐条处理：给我看该条在源文档的小节全文，按 knowledger add 的格式建实例卡（type 按内容判断 Product/Playbook/Doc，owner 请向责任块负责人确认），建完给我清单确认，然后 knowledger check && knowledger build。\\n\\n" +
     ps.map(q=>`- ${q.card} #${q.n} 〔${q.mark==="•"?"事实":"章节"}〕${q.text}`).join("\n");
   navigator.clipboard.writeText(txt); this.textContent="已复制 ✓"; setTimeout(()=>this.textContent="复制 Agent 指令",1500);
 }
 function passAll(){
   const open = filtered().filter(q=>!verdict(q.card,q.n));
   if(!open.length){ alert("当前过滤下没有未裁条目"); return; }
-  if(!confirm(`把 ${open.length} 条未裁候选全部记为「升实例」？（已裁的不动；可用 u 逐条撤销）`)) return;
-  const now = new Date().toISOString();
-  for(const q of open) (local[q.card]=local[q.card]||{})[q.n] = {verdict:"promote", text:q.text||"", reason:"", by:"step@page", at:now};
-  localStorage.setItem(LS, JSON.stringify(local)); render();
+  if(!confirm(`把 ${open.length} 条未裁候选全部记为「升实例」？（已裁的不动；可用 u 整批撤销）`)) return;
+  decideMany(open,"promote");
 }
 document.getElementById("passall").onclick=passAll;
 document.getElementById("dl").onclick=download;
@@ -243,12 +292,12 @@ document.getElementById("cp").onclick=copyAgent;
 function setFilter(k){ filter=k; cur=0; render(); }
 document.addEventListener("keydown",e=>{
   if(e.target.tagName==="INPUT") return;
+  if(e.key==="u"){undoLast();return;}
   const q=filtered()[Math.min(cur,filtered().length-1)]; if(!q) return;
-  if(e.key==="1") decide(q.card,q.n,"promote",q.text);
-  else if(e.key==="0") decide(q.card,q.n,"skip",q.text);
-  else if(e.key==="?") decide(q.card,q.n,"pending",q.text);
+  if(e.key==="1") decideMany([q],"promote");
+  else if(e.key==="0") decideMany([q],"skip");
+  else if(e.key==="?") decideMany([q],"pending");
   else if(e.key==="a"||e.key==="A"){ passAll(); }
-  else if(e.key==="u"){ decide(q.card,q.n,null); }
   else if(e.key==="j"||e.key==="ArrowRight"){move(1);e.preventDefault();}
   else if(e.key==="k"||e.key==="ArrowLeft"){move(-1);e.preventDefault();}
   else if(e.key==="f"){ const i=FILTERS.findIndex(([k])=>k===filter); setFilter(FILTERS[(i+1)%FILTERS.length][0]); }

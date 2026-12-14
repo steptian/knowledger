@@ -9,6 +9,16 @@ docs ──scan──▶ raw/ ──cards──▶ staging/ ──review──�
       (原样)             (索引卡)       (人审 3 字段)            (AI 只读产物 + 关系图)
 ```
 
+## 从哪里开始
+
+| 我想做什么 | 第一步 | 怎么知道完成了 |
+|---|---|---|
+| 查资料 | 用个人令牌打开团队站点的 `/search/`，也可以从 `/map/` 看目录 | 核对发布状态、原文和负责人，能指出结论依据 |
+| 处理变更 | 用卡片负责人本人的可写令牌（须同时是块 owner）打开 `/tasks/` | 核对候选差异、确认更新，再检查发布结果 |
+| 建库或接班 | 看[快速上手与维护交接](docs/快速上手.md) | 一张示例卡能查到快照分片，能定位未完成的回流 |
+
+已有团队站点的同事无需安装 Python。旧库升级后，维护者须先在库根目录运行 `knowledger check && knowledger build && knowledger verify`，生成并核对发布标志。
+
 ## 为什么
 
 团队不缺知识——模块文档、API 手册、会议纪要、PRD 里全都有。缺的是两件事：
@@ -43,53 +53,10 @@ knowledger 用一条流水线把两端焊住：进不要求先建 schema，出�
 
 以下数据全部来自本仓真实运行，非估算：
 
-- **零依赖，装完就是全部**：干净 venv `pip install knowledger` 后，site-packages 里只有 knowledger 自己（0 个第三方包；MCP 支持是可选 extra）。核心 **2,119 行 Python**。
+- **零依赖，装完就是全部**：干净 venv 在源码根目录执行 `pip install .` 后，site-packages 里只有 knowledger 自己（0 个第三方包；MCP 支持是可选 extra）。核心 **5,466 行 Python**。
 - **性能**：一份 **2,600+ 行的真实业务 Excel**（sharedStrings / 内联字符串 / 数值 / 稀疏行列混合），`zipfile + ElementTree` 抽取耗时 **59 ms**，产出 3,689 行旁车 `.md`。
-- **37 个端到端测试**：六道关全链路、docx/xlsx 抽取与旁车过期重抽、坏文件不杀整轮、无主块拒绝写入；复审后加锁：卡改了没重 build → verify 报过期、MCP 不枚举无主卡、坏产物/坏卡只降级不 traceback。`python -m pytest tests/` 可复现。
-- **真实输出**（虚构数据，从 init 到 verify 一条龙，未删减错误路径）：
-
-  ```text
-  $ knowledger init . --name 订单知识库
-  $ knowledger scan docs && knowledger cards
-  scan：新增/更新 1 份 → raw/
-  cards：1 张 → staging/，候选条目 4 条            # 「概述」章节被跳过
-  $ knowledger claim D-F596279C --by 李四
-  ✓ D-F596279C 认领：owner 李四 @ engineering → blocks/engineering/doc/D-F596279C.md（status 仍为 draft）
-  $ knowledger check                            # 未经人审的边被关 6 拦下
-  ✗ blocks/engineering/doc/D-F596279C.md
-      关6 边 D-F596279C --contains--> BF-REFUND-01 未经人审（需 review.verdict: ok|wrong）
-
-  2 条实例，1 条不通过
-  $ knowledger approve D-F596279C contains BF-REFUND-01 ok --by 李四 "归属正确"
-  ✓ D-F596279C --contains--> BF-REFUND-01  ok  （归属正确）
-  $ knowledger check && knowledger build && knowledger verify
-
-  2 条实例，0 条不通过
-  build：2 张卡 → 1 条边 → 9 个 rewrite 词；0 个问题 → build/SNAPSHOT.md
-  三道关：0 个问题 · 2 张卡 · 1 条边
-  审计清单（每条边 → 审阅人 · 日期 · 源 sha 核对）：
-    BF-REFUND-01 --contains--> D-F596279C  by 李四  at 2026-11-30T11:06:26  源sha D-F596279✓
-
-  证明了什么：产物与当前卡片一致（卡改了会报「过期」）；源文档未漂移；标 ✓ 的边有人审记录且源 sha 对得上。
-  没证明什么：事实本身是否正确（那是审阅人的判断）；关 1/3/6 归 `check`/`build`，不在本命令范围。
-  $ echo "x" >> docs/orders-api.md && knowledger scan docs && knowledger drift   # 源变了
-  待重审 ← docs/orders-api.md 源已变
-  影响半径：波及 1 张卡 · 1 条已审边 · 待重审人 李四 1 张
-    D-F596279C  orders-api.md  [engineering]  owner=李四
-  ```
-
-  编译出的 AI 快照（节选，真实）：
-
-  ```markdown
-  ## engineering（1）
-
-  ### Doc D-F596279C · orders-api.md
-  owner 李四 · status active · 源 `raw/docs/orders-api.md`
-  - 订单创建
-  - `POST /orders` 创建订单
-  - `GET /orders/{id}` 查询订单
-  - `POST /orders/{id}/refund` 仅退款
-  ```
+- **146 个端到端测试**：六道关全链路、docx/xlsx 抽取与旁车过期重抽、坏文件不杀整轮、无主块拒绝写入；复审后加锁：卡改了没重 build → verify 报过期、MCP 不枚举无主卡、坏产物/坏卡只降级不 traceback。`python -m pytest tests/` 可复现。
+- **可复现的发布示例**见下文。认领后卡片仍为草稿，单独运行 `build` 无法让草稿进入快照。
 
 ## 与同类项目的差异
 
@@ -121,30 +88,30 @@ knowledger --version
 
 ## 10 分钟上手
 
+在空目录用默认模板演练一份无关系的普通文档。模板中 engineering 块由李四负责。实际团队按 `knowledger.yaml` 配置真实负责人。
+
 ```bash
 knowledger init my-kb && cd my-kb
-$EDITOR knowledger.yaml       # 唯一配置：块、owners、类型、关系词表
-knowledger selftest           # init 自带的故意违规样例必须被拦
-
-knowledger scan ~/docs/api ~/docs/prd          # 文档 → raw/，原样不动
-knowledger cards                               # raw/ → 每份一张索引卡 → staging/
-knowledger review cards                        # 看按块分布，挑你的
-
-knowledger claim D-XX --by 李四                 # 认领：写 owner、归位 blocks/<块>/
-knowledger check              # 关1 结构 · 关3 归属 · 关6 边已审
-knowledger review edges       # 每条边：两端 + 源文行 → 审
-knowledger approve D-XX contains BF-01 ok --by zhangsan "归属正确"
-knowledger build              # → build/ontology.json  SNAPSHOT.md  rewrite.json  graph.*
-knowledger graph              # Mermaid 文本——贴飞书 / Notion / Obsidian
-knowledger open               # 待办总览：待认领 / 需 OCR / 待审边
-knowledger recall "怎么取消订单"   # 给 LLM 的材料包，不是规则
-knowledger drift              # 哪些源文档变了 → 波及哪些卡/边/谁（影响半径）
-knowledger lark https://xx.feishu.cn/wiki/XXX   # 飞书文档经 lark-cli 拉 markdown 进 raw/feishu/
+knowledger selftest
+mkdir -p docs/engineering
+printf '### 订单 API\n退款期限为七天。\n' > docs/engineering/orders.md
+knowledger scan docs && knowledger cards
+knowledger review cards
+card=$(basename staging/D-*.md .md)  # 仅适用于这次只有一张新卡的演练
+cat "staging/$card.md"               # 对照刚写入的原文，核对内容和归属
+knowledger claim "$card" --by 李四
+knowledger activate "$card" --by 李四
+knowledger check && knowledger build && knowledger verify
+grep -F "$card" build/snapshot/_misc.md
 ```
+
+最后一行应显示这张卡的编号。快照入口是 `build/SNAPSHOT.md`，没有层级关系的卡在 `build/snapshot/_misc.md`。浏览本地待办可在构建后执行 `knowledger open`。
+
+有关系时，先用 `knowledger review edges` 逐条核对，再按实际卡号和关系执行 `knowledger approve D-XX contains BF-01 ok --by 李四`。需要对齐的外围卡必须先有指向有效核心卡且审核通过的关系，才能激活。原文变更见[复审步骤](docs/快速上手.md#复审已有文档)。
 
 ## 审核动线（Agent 视角，走 MCP）
 
-`knowledger_status`（谁拥有哪个块）→ `knowledger_review_edges`（待审边带两端定义和源文行）→ *Agent 念给 owner 听，owner 说 对 / 错 / 错在哪端* → `knowledger_approve(by=<owner>)` → `knowledger_check` 必须过 → `knowledger_build`。Agent 自编一个名字，会被拒并收到提示。owner 的那一个字是全流程唯一没有工具的步骤——故意的。
+`knowledger_status`（谁拥有哪个块）→ `knowledger_review_edges`（待审边带两端定义和源文行）→ *Agent 念给 owner 听，owner 说 对 / 错 / 错在哪端* → `knowledger_approve(by=<owner>)` → 确认草稿可激活时调用 `knowledger_activate` → `knowledger_check` 必须过 → `knowledger_build`。Agent 自编一个名字，会被拒并收到提示。owner 的那一个字是全流程唯一没有工具的步骤——故意的。
 
 同一张表管 CLI 和 MCP，但输出口径可以不同：`knowledger_drift` 对 Agent 只报「N 张无主待认领」，不列 id / 文件名 / 目录；人跑 CLI 的 `knowledger drift` 看全量。没人认领的内容不算知识，Agent 知道有东西待认领就够了，枚举的口子不开。
 
